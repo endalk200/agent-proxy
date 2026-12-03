@@ -553,7 +553,11 @@ export const forward = <I>(
           recordFailure.pipe(Effect.as(error(500, "server", cause.message))),
         ProviderUnreachable: (cause) =>
           Effect.logWarning(`could not reach ${name}`).pipe(
-            Effect.annotateLogs({ cause: String(cause.cause) }),
+            Effect.annotateLogs({
+              cause: String(cause.cause),
+              code: cause.code ?? "none",
+              retried: cause.retried,
+            }),
             Effect.andThen(recordFailure),
             Effect.as(error(502, "server", cause.message)),
           ),

@@ -132,10 +132,13 @@ const isTlsFailure = (code: string) =>
 const errorCode = (cause: unknown) =>
   typeof cause === "object" && cause !== null && "code" in cause ? String(cause.code) : undefined
 
+/** The code of the socket error a request that got no answer met, such as `ECONNRESET`. */
+export const transportCode = (error: HttpClientError.HttpClientError) =>
+  error.reason._tag === "TransportError" ? errorCode(error.reason.cause) : undefined
+
 /** How a refresh request to `name` that got no answer ended. */
 export const refreshUnanswered = (name: string) => (error: HttpClientError.HttpClientError) => {
-  const code =
-    error.reason._tag === "TransportError" ? (errorCode(error.reason.cause) ?? "") : undefined
+  const code = transportCode(error)
   if (code !== undefined && NOT_CONNECTED.has(code)) {
     return new RefreshUnavailable({ reason: `Could not reach ${name}.`, cause: error })
   }
