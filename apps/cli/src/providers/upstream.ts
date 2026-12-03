@@ -4,6 +4,7 @@ import {
   Headers,
   HttpBody,
   HttpClient,
+  type HttpClientError,
   HttpClientRequest,
   type HttpClientResponse,
   type HttpMethod,
@@ -12,6 +13,7 @@ import {
 import { type Account, type Provider, providerNames } from "../accounts/account.ts"
 import type { LimitSignal } from "../accounts/router.ts"
 import type { ObservedWindow, ResetsRead, TokenCounts } from "../usage/usage.ts"
+import { transportCode } from "./provider.ts"
 
 /**
  * What every provider adapter's upstream half shares: sending a client's
@@ -21,8 +23,15 @@ import type { ObservedWindow, ResetsRead, TokenCounts } from "../usage/usage.ts"
 
 export class ProviderUnreachable extends Data.TaggedError("ProviderUnreachable")<{
   readonly provider: Provider
-  readonly cause: unknown
+  readonly cause: HttpClientError.HttpClientError
+  /** Whether this was the request's second try, sent after its first never reached the provider. */
+  readonly retried: boolean
 }> {
+  /** The socket error's code, such as `ECONNRESET`, when it gave one. */
+  get code() {
+    return transportCode(this.cause)
+  }
+
   override get message() {
     return `agent-proxy: could not reach ${providerNames[this.provider]}. Check this machine's network connection.`
   }
@@ -359,6 +368,34 @@ const NOT_FORWARDED = [
 export const forwardedHeaders = (headers: Headers.Headers, set: Readonly<Record<string, string>>) =>
   Headers.setAll(Headers.removeMany(headers, NOT_FORWARDED), set)
 
+/**
+ * Codes a request meets only before it has a connection: the host did not
+ * resolve, or nothing accepted the connection. Such a request was never sent.
+ * An unreachable host or network can also end a connection already carrying
+ * a request, and a TLS error can come after the handshake, so neither proves it.
+ */
+const BEFORE_CONNECTING = new Set([
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "ConnectionRefused",
+  "FailedToOpenSocket",
+])
+
+/**
+ * Methods Bun's fetch never sends again by itself. A request with any other
+ * method that met a closed keep-alive connection Bun sends once more on a new
+ * one, so a refused connection may follow one the provider received.
+ */
+const NOT_REPLAYED = new Set(["POST", "PATCH"])
+
+/** Whether a request that got no answer was never sent, so the provider cannot have seen it. */
+const neverSent = (method: HttpMethod.HttpMethod, error: HttpClientError.HttpClientError) =>
+  NOT_REPLAYED.has(method) && BEFORE_CONNECTING.has(transportCode(error) ?? "")
+
+/** How long a request that was never sent waits before it is sent once more. */
+const RESEND_AFTER = "250 millis"
+
 /** Sends `request` to `origin` + its path with `headers`, through `http`, as passthrough. */
 export const sendUpstream = (
   http: HttpClient.HttpClient,
@@ -377,9 +414,30 @@ export const sendUpstream = (
             contentLength: request.body.byteLength,
           }),
         ),
-    http.execute,
+    (built) => {
+      const send = (retried: boolean) =>
+        http
+          .execute(built)
+          .pipe(Effect.mapError((cause) => new ProviderUnreachable({ provider, cause, retried })))
+      // A request the provider cannot have seen is sent once more, after a
+      // moment, before the client hears the provider could not be reached.
+      // One that may have reached it is not: the provider may be answering
+      // it, and spending on it.
+      return send(false).pipe(
+        Effect.catchIf(
+          (error) => neverSent(request.method, error.cause),
+          (error) =>
+            Effect.logInfo(
+              `sending again a request that never reached ${providerNames[provider]}`,
+            ).pipe(
+              Effect.annotateLogs({ code: error.code ?? "none" }),
+              Effect.andThen(Effect.sleep(RESEND_AFTER)),
+              Effect.andThen(send(true)),
+            ),
+        ),
+      )
+    },
     // Nothing but the client's own headers goes upstream: no trace headers.
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
     Effect.provideService(FetchHttpClient.RequestInit, passThroughEncoding),
-    Effect.mapError((cause) => new ProviderUnreachable({ provider, cause })),
   )
