@@ -24,6 +24,18 @@ const MINUTE = 60_000
 const json = (body: unknown, init: ResponseInit = {}) => Response.json(body, init)
 const notFound = () => json({ error: "not_found" }, { status: 404 })
 const serverError = () => json({ error: "server_error" }, { status: 500 })
+const denied = () =>
+  json(
+    {
+      type: "error",
+      error: {
+        type: "permission_error",
+        message: "OAuth authentication is currently not allowed for this organization.",
+        details: { error_code: "oauth_not_allowed_for_organization" },
+      },
+    },
+    { status: 403 },
+  )
 
 /**
  * Waits in real time until `check` passes, failing after about two seconds.
@@ -64,6 +76,142 @@ const claudeFiveHour = (percent: number, resetsAt: number) => ({
 })
 
 layer(services)("limit windows", (it) => {
+  it.effect(
+    "Claude subscription refusal moves the session and stays excluded across restart until a successful limits check",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* makeHome({
+          accounts: [
+            { provider: "claude", id: "a" },
+            { provider: "claude", id: "b", priority: 2 },
+          ],
+          prepare: ({ claude }) => claude.answerUsageWith(serverError),
+        })
+        const message = home.claudeMessage({ session: "sticky" })
+        expect((yield* message).status).toBe(200)
+        home.claude.answerApiWith((request) =>
+          request.headers.get("authorization") === "Bearer token-a"
+            ? denied()
+            : json({ type: "message" }),
+        )
+        expect((yield* message).status).toBe(200)
+        expect((yield* home.claudeMessage()).status).toBe(200)
+        expect(home.claude.apiRequests().map((r) => bearerAccount(r.headers))).toEqual([
+          "a",
+          "a",
+          "b",
+          "b",
+        ])
+        const accounts = home.api("GET", "/api/accounts")
+        expect((yield* accounts).json.accounts[0]).toMatchObject({
+          status: "subscription-unavailable",
+          enabled: true,
+          priority: 1,
+        })
+        home.claude.answerUsageWith(() => json(claudeUsage))
+        yield* home.api("POST", "/api/limits/refresh", { accountId: "a" })
+        expect((yield* accounts).json.accounts[0].status).toBe("active")
+        yield* message
+        expect(home.claude.apiRequests().map((r) => bearerAccount(r.headers))).toEqual([
+          "a",
+          "a",
+          "b",
+          "b",
+          "b",
+        ])
+        home.claude.answerUsageWith(serverError)
+        yield* home.claudeMessage()
+        yield* home.restart
+        expect((yield* accounts).json.accounts[0].status).toBe("subscription-unavailable")
+        home.claude.answerUsageWith(() => json(claudeUsage))
+        yield* TestClock.adjust("30 minutes")
+        yield* eventually(accounts, (r) => r.json.accounts[0].status === "active")
+      }),
+  )
+
+  it.effect(
+    "a bare 403 prompts a recheck, but only an explicit usage denial removes Claude from routing",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* makeHome({
+          accounts: [{ provider: "claude", id: "a" }],
+          prepare: ({ claude }) =>
+            claude.answerUsageWith(() => new Response("Forbidden", { status: 403 })),
+        })
+        const accounts = home.api("GET", "/api/accounts")
+        yield* eventually(
+          Effect.sync(() => home.claude.usageRequests().length),
+          (count) => count === 1,
+        )
+        expect((yield* accounts).json.accounts[0].status).toBe("active")
+        const modelError = {
+          error: { type: "permission_error", details: { error_code: "model_access_denied" } },
+        }
+        home.claude.answerApiWith(() => json(modelError, { status: 403 }))
+        expect(yield* home.claudeMessage()).toMatchObject({
+          status: 403,
+          text: JSON.stringify(modelError),
+        })
+        expect((yield* accounts).json.accounts[0].status).toBe("active")
+        home.claude.answerUsageWith(denied)
+        yield* TestClock.adjust("5 minutes")
+        yield* eventually(accounts, (r) => r.json.accounts[0].status === "subscription-unavailable")
+        expect(yield* home.claudeMessage()).toMatchObject({
+          status: 400,
+          text: expect.stringContaining("Check subscription access"),
+        })
+        expect(home.claude.apiRequests()).toHaveLength(1)
+      }),
+  )
+
+  it.effect("replays the original refusal when the only subscription is denied", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome({
+        accounts: [{ provider: "claude", id: "a" }],
+        prepare: ({ claude }) => {
+          claude.answerApiWith(denied)
+          claude.answerUsageWith(notFound)
+        },
+      })
+      expect(yield* home.claudeMessage()).toMatchObject({
+        status: 403,
+        text: yield* Effect.promise(() => denied().text()),
+      })
+      expect((yield* home.claudeMessage()).status).toBe(400)
+      expect(home.claude.apiRequests()).toHaveLength(1)
+    }),
+  )
+
+  it.effect("stale Claude limits no longer beat fresh capacity at the same priority", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome({
+        accounts: [
+          { provider: "claude", id: "a" },
+          { provider: "claude", id: "b" },
+        ],
+        prepare: ({ claude }) =>
+          claude.answerUsageWith((request) =>
+            json(
+              claudeFiveHour(
+                request.headers.get("authorization") === "Bearer token-a" ? 0 : 70,
+                NOW + 5 * HOUR,
+              ),
+            ),
+          ),
+      })
+      const accounts = home.api("GET", "/api/accounts")
+      yield* home.api("POST", "/api/limits/refresh", {})
+      expect((yield* accounts).json.pools[0].newSessionsAccountId).toBe("a")
+      home.claude.answerUsageWith((request) =>
+        request.headers.get("authorization") === "Bearer token-a"
+          ? serverError()
+          : json(claudeFiveHour(70, NOW + 5 * HOUR)),
+      )
+      yield* TestClock.adjust("61 minutes")
+      yield* home.api("POST", "/api/limits/refresh", {})
+      expect((yield* accounts).json.pools[0].newSessionsOrder).toEqual(["b", "a"])
+    }),
+  )
   it.effect(
     "an answer's headers set its account's limit windows, and say so on the event stream",
     () =>

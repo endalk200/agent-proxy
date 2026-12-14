@@ -156,6 +156,10 @@ export class AccountStore extends Context.Service<
     ) => Effect.Effect<Option.Option<Account>, AccountStoreError>
     /** Records that the account served a request at `at` (ISO time); a removed account stays removed. */
     readonly markUsed: (id: string, at: string) => Effect.Effect<void, AccountStoreError>
+    readonly setSubscriptionUnavailable: (
+      account: Account,
+      unavailable: boolean,
+    ) => Effect.Effect<void>
   }
 >()("agent-proxy/AccountStore") {
   /** The store in the data directory resolved from the environment. */
@@ -262,7 +266,11 @@ export class AccountStore extends Context.Service<
         )
         if (existing !== undefined) {
           // A fresh sign-in settles any refresh a stopped daemon left unrecorded.
-          const { refreshStartedAt: _settled, ...kept } = existing
+          const {
+            refreshStartedAt: _settled,
+            subscriptionUnavailable: _oldAccess,
+            ...kept
+          } = existing
           const account: Account = {
             ...kept,
             email: identity.email,
@@ -422,14 +430,15 @@ export class AccountStore extends Context.Service<
             .pipe(Effect.ensuring(changes.signal)),
       )
 
-      const markUsed = Effect.fn("AccountStore.markUsed")(
-        function* (id: string, at: string) {
+      const updateActivity = Effect.fn("AccountStore.updateActivity")(
+        function* (id: string, change: (current: Account) => Account | undefined) {
           const file = `${id}.json`
           // A file removed meanwhile stays removed: never written back.
           if (!isAccountFile(file) || !(yield* fs.exists(path.join(dir, file)))) return
           const stored = yield* read(file)
           if (Option.isNone(stored)) return
-          yield* write({ ...stored.value, lastUsedAt: at })
+          const next = change(stored.value)
+          if (next !== undefined) yield* write(next)
         },
         (effect) =>
           writes
@@ -448,7 +457,32 @@ export class AccountStore extends Context.Service<
             .pipe(Effect.ensuring(changes.signal)),
       )
 
-      return AccountStore.of({ list, upsert, updateSettings, remove, updateCredentials, markUsed })
+      const setSubscriptionUnavailable = (account: Account, unavailable: boolean) =>
+        updateActivity(account.id, (current) => {
+          // Don't let an old poll undo a newer refusal or a fresh login.
+          if (
+            current.credentials.accessToken !== account.credentials.accessToken ||
+            Boolean(current.subscriptionUnavailable) === unavailable
+          )
+            return undefined
+          return { ...current, subscriptionUnavailable: unavailable }
+        }).pipe(
+          Effect.catch(() =>
+            Effect.logWarning("could not save subscription status").pipe(
+              Effect.annotateLogs({ account: account.id, unavailable }),
+            ),
+          ),
+        )
+
+      return AccountStore.of({
+        list,
+        upsert,
+        updateSettings,
+        remove,
+        updateCredentials,
+        markUsed: (id, at) => updateActivity(id, (current) => ({ ...current, lastUsedAt: at })),
+        setSubscriptionUnavailable,
+      })
     }),
   )
 }

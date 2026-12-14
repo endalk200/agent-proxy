@@ -44,6 +44,7 @@ const statusNames: Readonly<Record<AccountStatus, string>> = {
   active: "Active",
   "cooling-down": "Cooling down",
   "needs-sign-in": "Needs sign-in",
+  "subscription-unavailable": "Subscription unavailable",
   disabled: "Disabled",
 }
 
@@ -106,6 +107,12 @@ const formatPool = (pool: PoolView, accounts: ReadonlyArray<AccountView>, now: n
     .filter((account) => account.provider === pool.provider && account.status === "cooling-down")
     .flatMap((account) => (account.cooldownEndsAt === null ? [] : [account.cooldownEndsAt]))
     .toSorted()[0]
+  if (
+    firstFree === undefined &&
+    accounts.some((a) => a.provider === pool.provider && a.status === "subscription-unavailable")
+  ) {
+    return `No ${name} account can take new sessions. Check subscription access and refresh limits in the dashboard.`
+  }
   return firstFree === undefined
     ? `No ${name} account can take new sessions: each one needs sign-in or is disabled.`
     : `No ${name} account can take new sessions until ${clockText(firstFree, now)}, when the first cooldown ends.`

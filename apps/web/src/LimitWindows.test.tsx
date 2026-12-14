@@ -234,6 +234,20 @@ const sheet = async (label: string) => {
 }
 
 describe("the account sheet", () => {
+  it("hides unavailable capacity and rechecks subscription access without disabling the account", async () => {
+    const daemon = accounts()
+    daemon.update("a1", { status: "subscription-unavailable", cooldownEndsAt: null })
+    show(daemon)
+    const row = await screen.findByRole("row", { name: /Work.*Subscription unavailable/ })
+    expect(textOf(row)).not.toContain("35% left")
+    expect(within(row).getByRole("switch").getAttribute("aria-checked")).toBe("true")
+    const work = await sheet("Work")
+    expect(textOf(work)).toContain("Claude refused subscription access")
+    fireEvent.click(within(work).getByRole("button", { name: "Check again" }))
+    await waitFor(() => expect(daemon.refreshes).toEqual(["a1"]))
+    daemon.update("a1", { status: "active" })
+    await within(work).findByRole("button", { name: "Refresh" })
+  })
   it("opens on the account's limit windows, larger, with reset times, and refreshes them", async () => {
     const daemon = accounts()
     daemon.providerLimits = {

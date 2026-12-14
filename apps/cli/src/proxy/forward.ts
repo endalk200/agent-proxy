@@ -328,9 +328,13 @@ export const forward = <I>(
     error(
       400,
       "invalid_request",
-      accounts.some((other) => other.provider === provider)
-        ? `agent-proxy: no ${name} account available, every account needs sign-in or is disabled. Run \`agent-proxy accounts\`.`
-        : `agent-proxy: no ${name} account. Add one with \`agent-proxy accounts add ${provider}\`.`,
+      accounts.some(
+        (other) => other.provider === provider && other.enabled && other.subscriptionUnavailable,
+      )
+        ? `agent-proxy: no ${name} account available. Check subscription access and refresh limits in the dashboard.`
+        : accounts.some((other) => other.provider === provider)
+          ? `agent-proxy: no ${name} account available, every account needs sign-in or is disabled. Run \`agent-proxy accounts\`.`
+          : `agent-proxy: no ${name} account. Add one with \`agent-proxy accounts add ${provider}\`.`,
     )
 
   const unreadable = error(400, "invalid_request", "agent-proxy: could not read the request.")
@@ -430,7 +434,8 @@ export const forward = <I>(
         const credentials = yield* keeper.credentialsFor(account)
         if (Option.isNone(credentials)) return Option.none()
         const answer = yield* send(account, credentials.value.accessToken)
-        if (answer.status !== 401) return Option.some(answer)
+        if (answer.status !== 401)
+          return Option.some({ response: answer, credentials: credentials.value })
 
         // The provider rejected the token: refresh once and retry on the same account.
         // A 401 that comes back after this is the account's to own: the caller
@@ -440,11 +445,14 @@ export const forward = <I>(
           credentials.value.accessToken,
         )
         if (Option.isSome(retry) && retry.value.accessToken === credentials.value.accessToken) {
-          return Option.some(answer)
+          return Option.some({ response: answer, credentials: credentials.value })
         }
         yield* discard(answer)
         if (Option.isNone(retry)) return Option.none()
-        return Option.some(yield* send(account, retry.value.accessToken))
+        return Option.some({
+          response: yield* send(account, retry.value.accessToken),
+          credentials: retry.value,
+        })
       })
 
       // Accounts this request found limited or unable to serve.
@@ -484,7 +492,7 @@ export const forward = <I>(
 
         const answer = yield* attempt(account)
         if (Option.isNone(answer)) continue
-        const response = answer.value
+        const { response, credentials } = answer.value
         yield* observeWindows(account, response.headers)
         if (response.status === 401) {
           refused = {
@@ -519,7 +527,21 @@ export const forward = <I>(
               ? undefined
               : bodyText(buffered.body, buffered.headers["content-encoding"]),
         }
-        if (api.cannotServe(judged)) {
+        const refusal = api.cannotServe(judged)
+        if (refusal !== undefined) {
+          if (refusal === "subscription") {
+            yield* Effect.logWarning("subscription unavailable").pipe(
+              Effect.annotateLogs({
+                account: account.id,
+                source: "request",
+                status: response.status,
+              }),
+            )
+            yield* (yield* AccountStore).setSubscriptionUnavailable(
+              { ...account, credentials },
+              true,
+            )
+          }
           refused = { accountId: account.id, answer: buffered }
           continue
         }

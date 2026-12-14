@@ -78,6 +78,9 @@ export class LimitPoller extends Context.Service<
       const busyUntil: Record<Provider, number> = { claude: 0, codex: 0 }
       /** When each account was last read, or skipped for needing sign-in or being disabled. */
       const lastRead = new Map<string, number>()
+      // A bare Claude 403 is inconclusive. Check once before the next normal
+      // pass, without dropping the account or creating a tight retry loop.
+      const recheckAt = new Map<string, number>()
 
       const accounts = store.list.pipe(
         Effect.catch((error) =>
@@ -101,6 +104,7 @@ export class LimitPoller extends Context.Service<
               return
             }
             if (busyUntil[account.provider] > now) return
+            const rechecking = recheckAt.delete(account.id)
             lastRead.set(account.id, now)
             const credentials = yield* keeper
               .credentialsFor(account)
@@ -114,10 +118,28 @@ export class LimitPoller extends Context.Service<
             const at = yield* Clock.currentTimeMillis
             switch (result._tag) {
               case "Read":
-                return yield* limits.observe(account.id, result.windows, "endpoint", at, {
+                yield* limits.observe(account.id, result.windows, "endpoint", at, {
                   complete: true,
                   resets: result.resets,
                 })
+                if (account.subscriptionUnavailable && result.windows.length > 0) {
+                  yield* store.setSubscriptionUnavailable(
+                    { ...account, credentials: credentials.value },
+                    false,
+                  )
+                }
+                return
+              case "SubscriptionUnavailable":
+                if (!account.subscriptionUnavailable) {
+                  yield* Effect.logWarning("subscription unavailable").pipe(
+                    Effect.annotateLogs({ account: account.id, source: "limits", status: 403 }),
+                  )
+                  yield* store.setSubscriptionUnavailable(
+                    { ...account, credentials: credentials.value },
+                    true,
+                  )
+                }
+                return
               case "Busy":
                 busyUntil[account.provider] = at + Math.min(MAX_RETRY_AFTER_MS, result.retryAfterMs)
                 return yield* Effect.logWarning(
@@ -129,6 +151,10 @@ export class LimitPoller extends Context.Service<
                   }),
                 )
               case "Failed":
+                if (account.provider === "claude" && result.status === 403 && !rechecking) {
+                  recheckAt.set(account.id, at + 5 * 60_000)
+                  yield* Queue.offer(wake, undefined)
+                }
                 return yield* Effect.logWarning("could not read limit windows").pipe(
                   Effect.annotateLogs({ account: account.id, reason: result.reason }),
                 )
@@ -158,6 +184,8 @@ export class LimitPoller extends Context.Service<
           .known(account.id)
           .filter((window) => window.resetsAt > last)
           .map((window) => window.resetsAt + AFTER_RESET_MS)
+        const recheck = recheckAt.get(account.id)
+        if (recheck !== undefined) resets.push(recheck)
         return resets.length === 0
           ? undefined
           : Math.max(Math.min(...resets), busyUntil[account.provider])

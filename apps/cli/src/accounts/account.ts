@@ -40,6 +40,8 @@ export const Account = Schema.Struct({
   priority: Schema.Int,
   enabled: Schema.Boolean,
   needsSignIn: Schema.Boolean,
+  /** Claude explicitly refused organization-wide subscription access. */
+  subscriptionUnavailable: Schema.optionalKey(Schema.Boolean),
   addedAt: Schema.String,
   lastUsedAt: Schema.NullOr(Schema.String),
   credentials: Credentials,
@@ -63,6 +65,7 @@ export const AccountStatus = Schema.Literals([
   "active",
   "cooling-down",
   "needs-sign-in",
+  "subscription-unavailable",
   "disabled",
 ])
 export type AccountStatus = typeof AccountStatus.Type
@@ -73,6 +76,8 @@ export const accountStatus = (account: Account, coolingDown: boolean): AccountSt
     ? "disabled"
     : account.needsSignIn
       ? "needs-sign-in"
-      : coolingDown
-        ? "cooling-down"
-        : "active"
+      : account.subscriptionUnavailable
+        ? "subscription-unavailable"
+        : coolingDown
+          ? "cooling-down"
+          : "active"

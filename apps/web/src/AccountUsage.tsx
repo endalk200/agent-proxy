@@ -58,10 +58,16 @@ export function AccountLimitsPanel(props: {
           onClick={() => usage.refresh(account.id)}
         >
           {refreshing ? <Spinner size={13} /> : <RefreshCw />}
-          Refresh
+          {account.status === "subscription-unavailable" ? "Check again" : "Refresh"}
         </Button>
       </BlockHead>
-      <LimitList limits={limits} columns={columns} plan={account.plan} now={now} />
+      {account.status === "subscription-unavailable" ? (
+        <p className="text-sm text-muted-foreground">
+          Limits are unavailable until Claude restores access.
+        </p>
+      ) : (
+        <LimitList limits={limits} columns={columns} plan={account.plan} now={now} />
+      )}
     </Block>
   )
 }

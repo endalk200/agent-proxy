@@ -187,6 +187,11 @@ export const statusTone: Readonly<
     dot: "bg-warning",
     color: "--warning",
   },
+  "subscription-unavailable": {
+    badge: "border-danger/35 bg-danger/10 text-danger whitespace-normal",
+    dot: "bg-danger",
+    color: "--danger",
+  },
   "needs-sign-in": {
     badge: "border-danger/35 bg-danger/10 text-danger",
     dot: "bg-danger",
@@ -319,8 +324,9 @@ function BlockedCallout(props: {
 }) {
   const name = providerNames[props.provider]
   const { nextReset } = props.state
-  const text =
-    nextReset === null
+  const text = props.state.subscriptionUnavailable
+    ? `No ${name} account can take new sessions. Check subscription access and refresh limits, or enable another account.`
+    : nextReset === null
       ? `Every enabled ${name} account needs sign-in, so ${clientsOf(props.provider)} get an error until you sign one in again.`
       : props.state.allCooling
         ? `Every account in the ${name} pool hit its plan's limit. ${clientsOf(props.provider)} get ${name} sessions again when the first cooldown ends, at ${clockText(nextReset, props.now)}.`
@@ -607,7 +613,7 @@ function AccountRow(props: {
   const { readOnly } = controls
   const usage = useUsage()
   const limits = usage.limits?.get(account.id)
-  const windows = limits?.windows
+  const windows = account.status === "subscription-unavailable" ? undefined : limits?.windows
   const refreshing = isRefreshing(usage, account.id)
   const [renaming, setRenaming] = useState(false)
   // A rename ended from the keyboard hands focus back to the label's button.

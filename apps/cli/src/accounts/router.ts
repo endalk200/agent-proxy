@@ -207,7 +207,7 @@ export class Router extends Context.Service<
 
         // Out of the pool only until a limit resets: the client hears when.
         const waiting = accounts.flatMap((candidate) => {
-          if (candidate.provider !== provider || !candidate.enabled || candidate.needsSignIn) {
+          if (candidate.provider !== provider || view.status(candidate) !== "cooling-down") {
             return []
           }
           // Only a cooldown still running: one that ended, even for an account

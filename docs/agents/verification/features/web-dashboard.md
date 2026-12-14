@@ -4,6 +4,8 @@ The daemon serves the built dashboard on its own listener (from source, the web 
 
 ## Sub-features
 
+- `dashboard-subscription` shows Subscription unavailable, hides the last limits in both tables, and offers Check again in account details.
+
 - `dashboard-served` answers `GET /`, `/accounts` and other page paths with the dashboard's `index.html` (`no-cache`) and `/assets/*` with immutable caching; an asset the build lacks, or a path outside it, is a 404; with no build found, `/` says to run `bun run build`.
 - `dashboard-pages` shows the usage Dashboard (heading `Dashboard`) at `/` and Accounts (heading `Accounts`) at `/accounts`; the sidebar's links `Dashboard` and `Accounts` move between them without reloading, keep the search params (`/?range=30d` → `/accounts?range=30d`), mark the current one `aria-current="page"`, and focus its heading; a reload or a pasted link opens the same page.
 - `dashboard-clean-load` loads with HTTP 200, title `agent-proxy`, no console errors and no page errors.
@@ -96,6 +98,8 @@ Preconditions:
 - **Limit resets.** With the fake providers and seeded accounts of the [usage](./usage.md) drive and `verify web`, `verify browse /accounts`: rows `Work` and `Home` show a badge `2` in the warning tone, `carol` a badge `1`. With your browser tool, open `Home`'s sheet: `Limit resets` lists `New model launch: one Fable reset` (`Refills 5-hour and Fable weekly`, warn tone) then `Full reset`, each `granted <day>` three days before the fake providers started. Click `Redeem Full reset`: alertdialog `Redeem Full reset?` shows `5-hour` and `Weekly` with their use and `Claude keeps this account's weekly reset day.`; `Cancel` closes it and nothing changes. Click it again and `Redeem`: the sheet shows `Redeemed Full reset`, its windows read `100% left`, the list and the row's badge drop to one. `carol`'s sheet shows `Buy a reset` and its `Full reset` `granted <day>` three days before the fake providers started, and still shows `Buy a reset` after its only reset is redeemed.
 - **Visual.** Screenshot at 1440×900, 1100×800 and 390×844: the Dashboard with usage and limit windows (no horizontal scroll at 1100 wide; KPIs 2 × 2 and cards stacked below 1280px of window), a trend tooltip, the custom range popover, the table, the table mid-drag, the sheet open on Personal Max, the remove confirmation, and the sign-in dialog picking a provider, waiting, with a refused paste, added, signed in again, and with each error. Desktop shows every column, with the window columns sharing the width left (with the sheet open, the table narrows to priority, account, status and actions where its card is under 40rem); at 390 wide the sidebar is a drawer behind the top bar's toggle, the table shows priority, account, status and actions only, and the sheet and the confirmation keep every control on screen.
 - **Dev server.** Run `verify web --dev`, then `verify browse /` and `verify browse /accounts`. Same results as Load, Dashboard, empty, and Pools and sidebar.
+
+- **Subscription access.** After [Claude subscription failover](./claude-proxy.md), run `verify browse /accounts`. Work stays enabled with `Subscription unavailable` and dashes for limits. Open Work and restore the fake's limits. Click **Check again**. Work returns to Active. Make the usage endpoint refuse Work, then click **Refresh limits** in the header. Work drops out of routing. Restore access and choose **Actions for Work** → **Refresh limits**. Work returns to priority 1 without a page reload.
 
 ## Gotchas
 

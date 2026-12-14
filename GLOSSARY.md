@@ -27,7 +27,7 @@ The period an account sits out of its pool after hitting a provider limit (a use
 _Avoid_: Ban, block, suspension
 
 **Account status**:
-Where an account stands with its pool, exactly one of: **Active** (in the pool), **Cooling down** (out until a cooldown ends), **Needs sign-in** (out until the owner logs in again), or **Disabled** (out by the owner's choice).
+Where an account stands with its pool, exactly one of: **Active** (in the pool), **Cooling down** (out until a cooldown ends), **Needs sign-in** (out until the owner logs in again), **Subscription unavailable** (out because the provider refused subscription access), or **Disabled** (out by the owner's choice).
 _Avoid_: State, health, expired, banned
 
 **Priority**:

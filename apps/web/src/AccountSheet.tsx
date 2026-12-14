@@ -449,6 +449,8 @@ function StatusCard(props: {
         return "It hit its plan's limit. agent-proxy skips it until the limit resets."
       case "needs-sign-in":
         return "Its sign-in expired, so agent-proxy skips it until you sign in again."
+      case "subscription-unavailable":
+        return "Claude refused subscription access. Check your plan or organization settings. The proxy skips this account and checks again every 30 minutes."
       case "disabled":
         return "You turned it off. It keeps its place in the priority order."
       case "unknown":
@@ -491,7 +493,7 @@ function StatusCard(props: {
           Enable
         </Button>
       )}
-      {account.status === "needs-sign-in" && (
+      {(account.status === "needs-sign-in" || account.status === "subscription-unavailable") && (
         <Button
           type="button"
           size="sm"
