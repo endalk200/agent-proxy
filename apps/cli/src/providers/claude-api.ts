@@ -39,12 +39,12 @@ import {
 const OAUTH_BETA = "oauth-2025-04-20"
 
 /** A model or resource permission error does not disqualify the account. */
-const subscriptionDenied = (body: string) => {
+const permissionRefusal = (body: string) => {
   const error = asObject(parseObject(body)?.["error"])
-  return (
-    error?.["type"] === "permission_error" &&
-    asObject(error["details"])?.["error_code"] === "oauth_not_allowed_for_organization"
-  )
+  if (error?.["type"] !== "permission_error") return undefined
+  return asObject(error["details"])?.["error_code"] === "oauth_not_allowed_for_organization"
+    ? "subscription"
+    : "recheck"
 }
 
 /** `anthropic-beta` with the OAuth flag added, unless the client already sent it. */
@@ -435,9 +435,7 @@ export class ClaudeApi extends Context.Service<ClaudeApi, UpstreamApi>()("agent-
         limitsOf: (answer, now) => claudeLimits(answer.status, answer.headers, now),
         mayRefuse: (status) => status === 403,
         cannotServe: ({ status, body }) =>
-          status === 403 && body !== undefined && subscriptionDenied(body)
-            ? "subscription"
-            : undefined,
+          status === 403 && body !== undefined ? permissionRefusal(body) : undefined,
         windowsOf: claudeWindows,
         usageOf: claudeUsage,
         readWindows: (_account, accessToken, now) =>
@@ -448,7 +446,7 @@ export class ClaudeApi extends Context.Service<ClaudeApi, UpstreamApi>()("agent-
             now,
             (body) => claudeEndpointWindows(body, now),
             (body) => Effect.succeed(claudeResets(body)),
-            subscriptionDenied,
+            (body) => permissionRefusal(body) === "subscription",
           ),
         redeemReset: (account, accessToken, resetId, requestId) => {
           const organization = organizationOf(account.providerAccountId)

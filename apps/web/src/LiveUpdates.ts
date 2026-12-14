@@ -34,7 +34,11 @@ const isSignIn = (event: AccountEvent) => {
     case "used":
       return false
     case "status-changed":
-      return event.previous.status === "needs-sign-in" && event.account.status !== "needs-sign-in"
+      return (
+        (event.previous.status === "needs-sign-in" && event.account.status !== "needs-sign-in") ||
+        (event.previous.status === "subscription-unavailable" &&
+          (event.account.status === "active" || event.account.status === "cooling-down"))
+      )
     case "settings-changed":
       return (
         event.previous.priority === event.account.priority &&

@@ -412,7 +412,9 @@ function SignInFlow(props: {
               request.kind === "again" ? (
                 <>
                   Sign in as <b className="font-medium text-foreground">{request.account.email}</b>{" "}
-                  to put it back in the {providerNames[step.provider]} pool.
+                  {request.account.status === "subscription-unavailable"
+                    ? "to recheck subscription access."
+                    : `to put it back in the ${providerNames[step.provider]} pool.`}
                 </>
               ) : (
                 `agent-proxy adds the account you sign in as to the bottom of the ${providerNames[step.provider]} pool.`
@@ -737,7 +739,9 @@ function SignedIn(props: {
               : `It joins the ${name} pool at priority ${account.priority} of ${account.priority}. Drag it higher to use it first.`
             : account.status === "disabled"
               ? `Its credentials are fresh. It stays disabled, at priority ${account.priority}, until you enable it.`
-              : `It's back in the ${name} pool at priority ${account.priority}.`
+              : account.status === "subscription-unavailable"
+                ? "You're signed in. The account can take sessions once Claude confirms subscription access."
+                : `It's back in the ${name} pool at priority ${account.priority}.`
         }
       />
       <form
@@ -772,7 +776,11 @@ function SignedIn(props: {
                 {created
                   ? "it was added as a new account"
                   : `${account.label} was signed in again instead`}
-                . {mismatch.label} still needs sign-in.
+                . {mismatch.label}{" "}
+                {mismatch.status === "subscription-unavailable"
+                  ? "still needs subscription access"
+                  : "still needs sign-in"}
+                .
               </span>
             </div>
           )}

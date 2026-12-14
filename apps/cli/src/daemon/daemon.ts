@@ -219,11 +219,9 @@ export const startDaemon = Effect.gen(function* () {
       ).pipe(
         Layer.provide(
           Layer.mergeAll(
-            Redeemer.layer.pipe(
+            Layer.mergeAll(Redeemer.layer, Logins.layer).pipe(
               Layer.provideMerge(LimitPoller.layer),
-              Layer.provideMerge(
-                Layer.mergeAll(Logins.layer, CredentialKeeper.layer, AccountEvents.layer),
-              ),
+              Layer.provideMerge(Layer.mergeAll(CredentialKeeper.layer, AccountEvents.layer)),
               Layer.provideMerge(Router.layer),
               Layer.provideMerge(LimitWindows.layer),
               Layer.provideMerge(UsageStore.layer),

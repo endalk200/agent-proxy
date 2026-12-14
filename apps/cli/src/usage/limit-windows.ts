@@ -134,6 +134,10 @@ const CONFIRM_EVERY_MS = 60_000
 /** The windows that limit an account as a whole; a per-model weekly window limits only its model. */
 const ACCOUNT_WINDOWS: ReadonlySet<string> = new Set(["five-hour", "weekly", "monthly"])
 
+/** First millisecond when all account-wide windows are older than an hour. */
+export const staleAt = (windows: ReadonlyArray<KnownWindow>) =>
+  Math.max(...windows.filter((w) => ACCOUNT_WINDOWS.has(w.id)).map((w) => w.asOf)) + 3_600_001
+
 export class LimitWindows extends Context.Service<
   LimitWindows,
   {
@@ -306,12 +310,13 @@ export class LimitWindows extends Context.Service<
       const known = (accountId: string) => current.get(accountId) ?? []
 
       const headroom = (accountId: string, now: number) => {
-        const windows = known(accountId).filter((window) => ACCOUNT_WINDOWS.has(window.id))
+        const windows = known(accountId)
         // As in the dashboard, numbers older than an hour are stale. An
         // account we stopped hearing from shouldn't win ties as if full.
-        if (windows.length > 0 && windows.every((window) => now - window.asOf > 3_600_000)) return 0
+        const stale = staleAt(windows)
+        if (Number.isFinite(stale) && now >= stale) return 0
         const used = windows
-          .filter((window) => window.resetsAt > now)
+          .filter((window) => ACCOUNT_WINDOWS.has(window.id) && window.resetsAt > now)
           .map((window) => window.usedShare)
         return used.length === 0 ? undefined : Math.min(1, Math.max(0, 1 - Math.max(...used)))
       }

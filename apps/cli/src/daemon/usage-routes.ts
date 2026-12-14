@@ -157,8 +157,10 @@ export const usageRoutes = (router: HttpRouter.HttpRouter, localOnly: LocalOnly)
           ) {
             return apiError(404, `No account ${body.accountId}.`)
           }
-          yield* (yield* LimitPoller).refresh(body.accountId)
-          return HttpServerResponse.jsonUnsafe(yield* allLimits)
+          const wait = yield* (yield* LimitPoller).refresh(body.accountId)
+          return HttpServerResponse.jsonUnsafe(yield* allLimits, {
+            headers: wait === undefined ? {} : { "retry-after": String(Math.ceil(wait / 1000)) },
+          })
         }).pipe(
           Effect.catchTags({
             SchemaError: () =>

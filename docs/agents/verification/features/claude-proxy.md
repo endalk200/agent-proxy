@@ -4,8 +4,7 @@ The daemon serves Claude Code on its listen address: with `ANTHROPIC_BASE_URL` p
 
 ## Sub-features
 
-- `proxy-subscription` retries a Claude subscription refusal on the next Active account before sending any bytes. The session stays with the successful account. Other 403s pass through.
-
+- `proxy-subscription` retries a Claude subscription refusal on the next Active account before sending any bytes. The session stays with the successful account. Other 403s pass through. An ambiguous `permission_error` queues a limits check at most once per account in five minutes.
 - `proxy-routes` serves `POST /v1/messages` and `POST /v1/messages/count_tokens`, query string included (Claude Code sends `?beta=true`), from `https://api.anthropic.com`.
 - `proxy-hello` answers Claude Code's startup check, `HEAD /api/hello`, with 200 and no key.
 - `proxy-no-key` a request with no key, or an empty one, gets 401 `authentication_error`: ``agent-proxy: no proxy key sent. Send the key `agent-proxy key` prints, as the x-api-key header or as Authorization: Bearer.``
@@ -54,7 +53,9 @@ m() { curl -s -w " HTTP %{http_code}\n" -X POST "$a/v1/messages?beta=true" -H "c
 - **Real limit (owner only).** With two real Claude accounts and one near its 5-hour limit at priority 1, work in Claude Code until it hits the limit: the conversation carries on without an error on the second account, `accounts` shows the first `Cooling down until <its reset>`, and once both are limited Claude Code shows "5-hour limit reached" with the reset time.
 - **Real Claude Code (owner only).** With a real account added (`accounts add claude`), and Claude Code pointed at the daemon as above, run `claude` in a scratch directory and hold a two-turn conversation (for example "Remember the number 7." then "What number did I ask you to remember?"). Both turns answer; the second recalls the first. `/context` works (it calls `count_tokens`). Then run `agent-proxy key --rotate` in another terminal and send a third turn: it answers without a restart, because Claude Code runs `apiKeyHelper` again after the 401. Claude Code shows "API Usage Billing", because it sees an API key; that is expected.
 
-- **Claude subscription failover.** Use the Work and Home fixtures from Sessions, failover and cooldowns. Set both `claude.apiBaseUrl` and `claude.usageUrl` to the fake's origin and its `/api/oauth/usage` URL respectively. Return valid limits for both on startup. For Work messages, return HTTP 403 with `{"type":"error","error":{"type":"permission_error","details":{"error_code":"oauth_not_allowed_for_organization"}}}`. Run `m -H "x-api-key: $k" -H "x-claude-code-session-id: S1"`. The fake sees Work then Home, and the client receives Home's 200. Work stays out of routing across restarts while the usage endpoint also returns that refusal.
+- **Claude subscription failover.** Seed Work (`a1`, priority 1) and Home (`a2`, priority 2) with `token-a1` and `token-a2`. Set `claude.apiBaseUrl` to the fake's origin and `claude.usageUrl` to its `/api/oauth/usage` URL. Return valid limits for both on startup and 200 for Home messages.
+  - For Work messages return HTTP 403 with `{"type":"error","error":{"type":"permission_error"}}`. Run `m -H "x-api-key: $k" -H "x-claude-code-session-id: S1"`. The client receives the 403. The fake sees a limits check for Work, which stays Active.
+  - Change Work's message response to HTTP 403 with `{"type":"error","error":{"type":"permission_error","details":{"error_code":"oauth_not_allowed_for_organization"}}}`. Repeat the command. The fake sees Work then Home, and the client receives Home's 200. Now return the same refusal for Work's limits. Work stays out of routing across restarts.
 
 ## Gotchas
 

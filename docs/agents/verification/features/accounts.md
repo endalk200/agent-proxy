@@ -4,7 +4,9 @@
 
 ## Sub-features
 
-- `accounts-list` prints a table of provider, label, email, plan, priority, and status (Active, `Cooling down until <local time>` with the date too when it is not today, as `Jun 1 15:30`, Needs sign-in, Subscription unavailable, Disabled), then a line per pool: `New <Provider> sessions go to "<label>".`, or with more Active accounts `New <Provider> sessions go to "<label>", then "<label>", then "<label>".` (by priority, then the most headroom). A blocked pool reports the next cooldown end or asks the owner to check subscription access, sign in, or enable an account.
+- `accounts-list` prints a table of provider, label, email, plan, priority, and status (Active, `Cooling down until <local time>` with the date too when it is not today, as `Jun 1 15:30`, Needs sign-in, Subscription unavailable, Disabled), then a line per pool: `New <Provider> sessions go to "<label>".`, or with more Active accounts `New <Provider> sessions go to "<label>", then "<label>", then "<label>".` (by priority, then the most headroom).
+  - Without an Active account: `No <Provider> account can take new sessions until <local time>, when the first cooldown ends.` or `No <Provider> account can take new sessions: each one needs sign-in or is disabled.`
+  - With a subscription refusal blocking the pool: `No Claude account can take new sessions. Check subscription access and refresh limits in the dashboard.` If another account needs sign-in, the last sentence ends with `, or sign in again.` A running cooldown adds `The first cooldown ends at <local time>.`
 - `accounts-json` prints `{ "accounts": [...], "pools": [...] }`: each account with the same fields plus `id`, `providerAccountId`, `enabled`, `addedAt`, `lastUsedAt`, and `cooldownEndsAt` (ISO 8601 UTC while `status` is `cooling-down`, else `null`), and never credentials; `status` is `active`, `cooling-down`, `needs-sign-in`, `subscription-unavailable`, or `disabled`; each pool as `{ "provider", "newSessionsAccountId", "newSessionsOrder" }`: `newSessionsOrder` lists every Active account's id in the order new sessions go to them, and `newSessionsAccountId` is its first (`null` and `[]` when no account is Active).
 - `accounts-add-browser` opens the browser at the provider's sign-in page (Claude's, or OpenAI's for `codex`) and finishes when the redirect reaches the daemon.
 - `accounts-add-paste` (`--no-browser`) prints the sign-in URL and the redirect address, and takes a pasted callback URL; a rejected paste asks again.
@@ -82,6 +84,8 @@ Preconditions:
 - **Built bundle.** After `bun run build`, repeat Empty, Seeded list, and Manage the seeded accounts with `verify cli --built`. Same results.
 
 - **Subscription unavailable.** After [Claude subscription failover](./claude-proxy.md), `verify cli -- accounts` shows Work as `Subscription unavailable` and sends new sessions to Home. `verify cli -- accounts --json` shows Work enabled at priority 1 with status `subscription-unavailable` and only Home in `newSessionsOrder`.
+
+- **Mixed blocked pool.** With Work unavailable, make Home return 429 with `Retry-After: 300` and add Lab with `needsSignIn: true`. Send another message. `verify cli -- accounts` lists all three remedies. If Work also needs sign-in, its status and the next no-account error prioritize sign-in over refreshing limits.
 
 ## Gotchas
 

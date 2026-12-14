@@ -9,7 +9,14 @@ import { startDaemon } from "../../src/daemon/daemon.ts"
 import { Processes } from "../../src/processes.ts"
 import { ProviderEndpoints, realEndpoints } from "../../src/providers/endpoints.ts"
 import { RuntimeInfo } from "../../src/runtime-info.ts"
-import { alice, bob, type ClaudeUser, type FakeClaude, fakeClaude } from "../support/fake-claude.ts"
+import {
+  alice,
+  bob,
+  type ClaudeUser,
+  type FakeClaude,
+  fakeClaude,
+  usageAnswer,
+} from "../support/fake-claude.ts"
 
 // The credential keeper, in-process: a real daemon on loopback in a throwaway
 // home, a fake Claude (OAuth and API), and Effect's test clock, which starts
@@ -215,7 +222,58 @@ const services = Layer.mergeAll(
   FetchHttpClient.layer,
 )
 
+const denied = () =>
+  Response.json(
+    {
+      error: {
+        type: "permission_error",
+        details: { error_code: "oauth_not_allowed_for_organization" },
+      },
+    },
+    { status: 403 },
+  )
 layer(services)("the credential keeper", (it) => {
+  it.effect(
+    "a subscription denial survives concurrent token rotation and sign-in rechecks access",
+    () =>
+      Effect.gen(function* () {
+        const claude = yield* fakeClaude
+        const home = yield* makeHome(claude)
+        yield* home.signIn(alice)
+        const arrived = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<Response>()
+        claude.answerApiWith(() => {
+          arrived.resolve()
+          return release.promise
+        })
+        const pending = yield* home.sendMessage.pipe(Effect.forkChild)
+        yield* within3s("first request", arrived.promise)
+        claude.answerApiWith(rejectToken("Bearer sk-ant-oat01-fake-1"))
+        expect((yield* home.sendMessage).status).toBe(200)
+        release.resolve(denied())
+        yield* Fiber.join(pending)
+        expect((yield* home.accounts)[0]?.status).toBe("subscription-unavailable")
+        claude.answerUsageWith(denied)
+        yield* home.signIn(alice)
+        expect((yield* home.accounts)[0]?.status).toBe("subscription-unavailable")
+        claude.answerUsageWith(() => Response.json(usageAnswer))
+        yield* home.signIn(alice)
+        yield* within3s("restored subscription", home.statusBecomes("active"))
+      }),
+  )
+  it.effect("needs sign-in overrides an earlier subscription refusal in the client error", () =>
+    Effect.gen(function* () {
+      const claude = yield* fakeClaude
+      const home = yield* makeHome(claude)
+      claude.answerUsageWith(denied)
+      yield* home.signIn(alice)
+      yield* within3s("subscription refusal", home.statusBecomes("subscription-unavailable"))
+      claude.refuseNextRefresh(400, { error: "invalid_grant" })
+      yield* untilRefreshDue
+      yield* within3s("sign-in", home.statusBecomes("needs-sign-in"))
+      expect(JSON.parse((yield* home.sendMessage).text)).toEqual(noAccountAvailable)
+    }),
+  )
   it.effect("refreshes a token an hour before it expires, with no request needing it", () =>
     Effect.gen(function* () {
       const claude = yield* fakeClaude

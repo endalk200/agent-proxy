@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 import { DayBars } from "./charts.tsx"
 import { type Account, totalTokens, type UsageRange } from "./daemon-api.ts"
 import { ago, compact, count, isoDay, parseIsoDay, pct, usd, weekdayText } from "./format.ts"
-import { LimitList, windowColumns } from "./limits.tsx"
+import { LimitList, windowColumns, visibleLimits } from "./limits.tsx"
 import { Spinner } from "./ui.tsx"
 import { isRefreshing, rangeKey, useUsage, useUsageQuery } from "./usage.tsx"
 
@@ -38,7 +38,7 @@ export function AccountLimitsPanel(props: {
           limitResets: [],
           canBuyReset: false,
         })
-  const columns = windowColumns(props.pool.map((member) => usage.limits?.get(member.id)))
+  const columns = windowColumns(props.pool.map((member) => visibleLimits(member, usage.limits)))
   const refreshing = isRefreshing(usage, account.id)
   const headingId = useId()
   return (
@@ -48,11 +48,15 @@ export function AccountLimitsPanel(props: {
           Limit windows
         </h3>
         <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-          {limits?.asOf === null || limits === undefined ? "" : `As of ${ago(limits.asOf, now)}`}
+          {account.status === "subscription-unavailable" ||
+          limits?.asOf === null ||
+          limits === undefined
+            ? ""
+            : `As of ${ago(limits.asOf, now)}`}
         </span>
         <Button
           type="button"
-          variant="outline"
+          variant={account.status === "subscription-unavailable" ? "default" : "outline"}
           size="sm"
           disabled={props.readOnly || refreshing}
           onClick={() => usage.refresh(account.id)}

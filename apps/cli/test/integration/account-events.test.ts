@@ -594,6 +594,8 @@ layer(
           })
         // Home serves first (the listed order), then Work, which then has less left.
         expect(yield* home.claudeMessage).toBe(200)
+        // Observe the intermediate order before the second answer can move it back.
+        expect(yield* untilOrder(["work", "home"])).toBeDefined()
         expect(yield* home.claudeMessage).toBe(200)
         expect(yield* untilOrder(["home", "work"])).toBeDefined()
 

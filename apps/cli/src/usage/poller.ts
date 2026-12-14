@@ -53,8 +53,10 @@ const MAX_RETRY_AFTER_MS = Duration.toMillis(Duration.hours(1))
 export class LimitPoller extends Context.Service<
   LimitPoller,
   {
-    /** Reads `accountId`'s windows, or every account's, and returns once the reads finish. */
-    readonly refresh: (accountId?: string) => Effect.Effect<void>
+    /** Reads one account or all. For a deferred single read, returns the wait in milliseconds. */
+    readonly refresh: (accountId?: string) => Effect.Effect<number | undefined>
+    /** Queue an out-of-band check, coalescing request failures for five minutes. */
+    readonly recheck: (accountId: string, signedIn?: boolean) => Effect.Effect<void>
     /**
      * Reads `account`'s windows and limit resets now, outside the schedule,
      * even when it is disabled, as after the owner redeemed one of its limit
@@ -81,6 +83,19 @@ export class LimitPoller extends Context.Service<
       // A bare Claude 403 is inconclusive. Check once before the next normal
       // pass, without dropping the account or creating a tight retry loop.
       const recheckAt = new Map<string, number>()
+      const requestedAt = new Map<string, number>()
+      const wake = yield* Queue.sliding<void>(1)
+      const recheck = Effect.fnUntraced(function* (id: string, signedIn = false) {
+        const now = yield* Clock.currentTimeMillis
+        if (
+          !signedIn &&
+          (recheckAt.has(id) || now - (requestedAt.get(id) ?? -Infinity) < 5 * 60_000)
+        )
+          return
+        requestedAt.set(id, now)
+        recheckAt.set(id, now)
+        yield* Queue.offer(wake, undefined)
+      })
 
       const accounts = store.list.pipe(
         Effect.catch((error) =>
@@ -103,7 +118,7 @@ export class LimitPoller extends Context.Service<
               lastRead.set(account.id, now)
               return
             }
-            if (busyUntil[account.provider] > now) return
+            if (busyUntil[account.provider] > now) return busyUntil[account.provider] - now
             const rechecking = recheckAt.delete(account.id)
             lastRead.set(account.id, now)
             const credentials = yield* keeper
@@ -123,10 +138,7 @@ export class LimitPoller extends Context.Service<
                   resets: result.resets,
                 })
                 if (account.subscriptionUnavailable && result.windows.length > 0) {
-                  yield* store.setSubscriptionUnavailable(
-                    { ...account, credentials: credentials.value },
-                    false,
-                  )
+                  yield* store.setSubscriptionUnavailable(account, false)
                 }
                 return
               case "SubscriptionUnavailable":
@@ -134,15 +146,12 @@ export class LimitPoller extends Context.Service<
                   yield* Effect.logWarning("subscription unavailable").pipe(
                     Effect.annotateLogs({ account: account.id, source: "limits", status: 403 }),
                   )
-                  yield* store.setSubscriptionUnavailable(
-                    { ...account, credentials: credentials.value },
-                    true,
-                  )
+                  yield* store.setSubscriptionUnavailable(account, true)
                 }
                 return
               case "Busy":
                 busyUntil[account.provider] = at + Math.min(MAX_RETRY_AFTER_MS, result.retryAfterMs)
-                return yield* Effect.logWarning(
+                yield* Effect.logWarning(
                   "provider asked to wait before reading limit windows again",
                 ).pipe(
                   Effect.annotateLogs({
@@ -150,14 +159,16 @@ export class LimitPoller extends Context.Service<
                     until: DateTime.formatIso(DateTime.makeUnsafe(busyUntil[account.provider])),
                   }),
                 )
+                return busyUntil[account.provider] - at
               case "Failed":
                 if (account.provider === "claude" && result.status === 403 && !rechecking) {
                   recheckAt.set(account.id, at + 5 * 60_000)
                   yield* Queue.offer(wake, undefined)
                 }
-                return yield* Effect.logWarning("could not read limit windows").pipe(
+                yield* Effect.logWarning("could not read limit windows").pipe(
                   Effect.annotateLogs({ account: account.id, reason: result.reason }),
                 )
+                return
             }
           }),
         )
@@ -167,8 +178,7 @@ export class LimitPoller extends Context.Service<
           Effect.forEach(
             all.filter((account) => accountId === undefined || account.id === accountId),
             (account) => read(account),
-            { discard: true },
-          ),
+          ).pipe(Effect.map((waits) => (accountId === undefined ? undefined : waits[0]))),
         )
 
       /**
@@ -184,8 +194,8 @@ export class LimitPoller extends Context.Service<
           .known(account.id)
           .filter((window) => window.resetsAt > last)
           .map((window) => window.resetsAt + AFTER_RESET_MS)
-        const recheck = recheckAt.get(account.id)
-        if (recheck !== undefined) resets.push(recheck)
+        const checkAt = recheckAt.get(account.id)
+        if (checkAt !== undefined) resets.push(checkAt)
         return resets.length === 0
           ? undefined
           : Math.max(Math.min(...resets), busyUntil[account.provider])
@@ -194,7 +204,6 @@ export class LimitPoller extends Context.Service<
       // A window observed may reset sooner than the wait, and an account
       // added has never been read: either wakes the wait early. Wakes that
       // come while a pass runs fold into one more pass.
-      const wake = yield* Queue.sliding<void>(1)
       const nextChange = yield* limits.subscribe
       yield* nextChange.pipe(
         Effect.andThen(Queue.offer(wake, undefined)),
@@ -230,7 +239,11 @@ export class LimitPoller extends Context.Service<
         })
       }).pipe(Effect.forever, Effect.forkScoped)
 
-      return LimitPoller.of({ refresh, readNow: (account) => read(account, true) })
+      return LimitPoller.of({
+        refresh,
+        recheck,
+        readNow: (account) => read(account, true).pipe(Effect.asVoid),
+      })
     }),
   )
 }
