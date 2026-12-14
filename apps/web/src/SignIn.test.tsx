@@ -215,6 +215,20 @@ describe("adding an account the daemon already holds", () => {
 })
 
 describe("sign in again", () => {
+  it("does not flash the account when subscription access returns during sign-in", async () => {
+    const daemon = homeSignedOut()
+    daemon.update("a2", { status: "subscription-unavailable" })
+    daemon.signInAs = { providerAccountId: "acct-home", email: "home@example.com", plan: "Pro" }
+    show(daemon)
+    const table = await screen.findByRole("table", { name: "Claude accounts" })
+    fireEvent.click(within(table).getByRole("button", { name: "Home" }))
+    const sheet = await screen.findByRole("dialog", { name: "Home" })
+    fireEvent.click(within(sheet).getByRole("button", { name: "Sign in again" }))
+    await screen.findByText("Waiting for you to sign in…")
+    daemon.redirect()
+    await screen.findByRole("dialog", { name: "Home is signed in again" })
+    expect(within(table).getByText("Home").closest("tr")?.dataset["flash"]).toBeUndefined()
+  })
   it("signs in again from the account sheet, and the account is Active again in place, with no duplicate", async () => {
     const daemon = homeSignedOut()
     daemon.signInAs = { providerAccountId: "acct-home", email: "home@example.com", plan: "Pro" }

@@ -266,13 +266,10 @@ export class AccountStore extends Context.Service<
         )
         if (existing !== undefined) {
           // A fresh sign-in settles any refresh a stopped daemon left unrecorded.
-          const {
-            refreshStartedAt: _settled,
-            subscriptionUnavailable: _oldAccess,
-            ...kept
-          } = existing
+          const { refreshStartedAt: _settled, ...kept } = existing
           const account: Account = {
             ...kept,
+            accessRevision: (existing.accessRevision ?? 0) + 1,
             email: identity.email,
             plan: identity.plan,
             label: options.label?.trim() ?? existing.label,
@@ -461,11 +458,15 @@ export class AccountStore extends Context.Service<
         updateActivity(account.id, (current) => {
           // Don't let an old poll undo a newer refusal or a fresh login.
           if (
-            current.credentials.accessToken !== account.credentials.accessToken ||
+            current.accessRevision !== account.accessRevision ||
             Boolean(current.subscriptionUnavailable) === unavailable
           )
             return undefined
-          return { ...current, subscriptionUnavailable: unavailable }
+          return {
+            ...current,
+            subscriptionUnavailable: unavailable,
+            accessRevision: (current.accessRevision ?? 0) + 1,
+          }
         }).pipe(
           Effect.catch(() =>
             Effect.logWarning("could not save subscription status").pipe(

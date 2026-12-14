@@ -266,7 +266,9 @@ function SheetBody(props: {
 
           <TabsContent className="flex flex-col gap-8" value="overview">
             <AccountLimitsPanel account={account} pool={pool} readOnly={readOnly} now={props.now} />
-            <LimitResetsPanel account={account} readOnly={readOnly} now={props.now} />
+            {account.status !== "subscription-unavailable" && (
+              <LimitResetsPanel account={account} readOnly={readOnly} now={props.now} />
+            )}
             <AccountWeek account={account} now={props.now} />
             <dl className="flex flex-col border-y border-border">
               <Fact term="Priority">
@@ -450,7 +452,7 @@ function StatusCard(props: {
       case "needs-sign-in":
         return "Its sign-in expired, so agent-proxy skips it until you sign in again."
       case "subscription-unavailable":
-        return "Claude refused subscription access. Check your plan or organization settings. The proxy skips this account and checks again every 30 minutes."
+        return "Claude refused subscription access. Check your plan or organization settings, then select Check again below. The proxy also checks every 30 minutes."
       case "disabled":
         return "You turned it off. It keeps its place in the priority order."
       case "unknown":
@@ -500,6 +502,7 @@ function StatusCard(props: {
           className="shrink-0"
           disabled={props.controls.readOnly}
           onClick={() => props.controls.signIn({ kind: "again", account })}
+          variant={account.status === "subscription-unavailable" ? "outline" : "default"}
         >
           Sign in again
         </Button>

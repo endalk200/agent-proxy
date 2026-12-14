@@ -108,6 +108,18 @@ const badge = (name: string) =>
   within(screen.getByRole("table", { name })).getByText(/limit resets?$/).parentElement
 
 describe("the Accounts tables", () => {
+  it("hides old reset offers and usage timestamps after Claude refuses access", async () => {
+    const daemon = accounts()
+    daemon.update("a1", { status: "subscription-unavailable" })
+    show(daemon)
+    await accountCells("Codex accounts")
+    const table = screen.getByRole("table", { name: "Claude accounts" })
+    expect(textOf(table)).not.toContain("limit resets")
+    fireEvent.click(within(table).getByRole("button", { name: "Work" }))
+    const sheet = await screen.findByRole("dialog", { name: "Work" })
+    expect(textOf(sheet)).not.toContain("As of")
+    expect(within(sheet).queryByRole("region", { name: "Limit resets" })).toBeNull()
+  })
   it("badge each account with how many limit resets it holds, and none when it holds none", async () => {
     show(accounts())
     expect(await accountCells("Claude accounts")).toEqual([

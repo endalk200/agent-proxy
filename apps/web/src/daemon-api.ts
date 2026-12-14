@@ -417,7 +417,10 @@ export interface DaemonClient {
   /** `GET /api/limits`. */
   readonly limits: () => Promise<ReadonlyArray<AccountLimits>>
   /** `POST /api/limits/refresh`: reads fresh limit windows for one account, or all; answers every account's. */
-  readonly refreshLimits: (accountId?: string) => Promise<ReadonlyArray<AccountLimits>>
+  readonly refreshLimits: (
+    accountId?: string,
+    deferred?: (seconds: number) => void,
+  ) => Promise<ReadonlyArray<AccountLimits>>
   /** `POST /api/accounts/:id/limit-resets/:resetId/redeem`: redeems one of the account's limit resets. */
   readonly redeemReset: (accountId: string, resetId: string) => Promise<RedeemResult>
 }
@@ -834,7 +837,12 @@ export const createDaemonClient = (
   const call = async <A>(
     path: string,
     decode: (body: unknown) => A,
-    options: { method?: string; body?: unknown; signal?: AbortSignal | undefined } = {},
+    options: {
+      method?: string
+      body?: unknown
+      signal?: AbortSignal | undefined
+      deferred?: ((seconds: number) => void) | undefined
+    } = {},
   ): Promise<A> => {
     const { method = "GET", signal } = options
     let response: Response
@@ -860,6 +868,8 @@ export const createDaemonClient = (
       throw new DaemonCallError({ kind: "error", message, status: response.status })
     }
     try {
+      const seconds = Number(response.headers.get("retry-after"))
+      if (seconds > 0 && Number.isFinite(seconds)) options.deferred?.(seconds)
       return decode(body)
     } catch {
       throw new DaemonCallError({
@@ -908,8 +918,9 @@ export const createDaemonClient = (
     usageBreakdown: (query, by) =>
       call(`/api/usage/breakdown?${usageParams(query, { by })}`, decodeBreakdown),
     limits: () => call("/api/limits", decodeLimits),
-    refreshLimits: (accountId) =>
+    refreshLimits: (accountId, deferred) =>
       call("/api/limits/refresh", decodeLimits, {
+        deferred,
         method: "POST",
         body: accountId === undefined ? {} : { accountId },
       }),

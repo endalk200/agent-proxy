@@ -75,7 +75,7 @@ import {
   pct,
   usd,
 } from "./format.ts"
-import { LimitCell, type WindowColumn, windowColumns } from "./limits.tsx"
+import { LimitCell, type WindowColumn, windowColumns, visibleLimits } from "./limits.tsx"
 import { accountsOf, statusLabels } from "./model.ts"
 import { pageLink, setSearchParams, useSearchParam } from "./route.ts"
 import { ProviderMark, Tip } from "./ui.tsx"
@@ -913,11 +913,13 @@ function LimitsCard(props: { list: AccountList; openAccount: (account: Account) 
   const rows = props.list.pools.flatMap((pool) => {
     const accounts = accountsOf(props.list, pool.provider)
     const own = new Set(
-      windowColumns(accounts.map((account) => limits?.get(account.id))).map((column) => column.id),
+      windowColumns(accounts.map((account) => visibleLimits(account, limits))).map(
+        (column) => column.id,
+      ),
     )
     return accounts.map((account) => ({ account, own }))
   })
-  const columns = windowColumns(rows.map((row) => limits?.get(row.account.id)))
+  const columns = windowColumns(rows.map((row) => visibleLimits(row.account, limits)))
   return (
     <DashCard
       id="dash-limits"
@@ -975,8 +977,7 @@ function LimitRow(props: {
 }) {
   const { account } = props
   const { limits } = useUsage()
-  const windows =
-    account.status === "subscription-unavailable" ? undefined : limits?.get(account.id)?.windows
+  const windows = visibleLimits(account, limits)?.windows
   return (
     <TableRow className="hover:bg-transparent">
       <TableHead scope="row" className="h-16 px-3 pl-0">

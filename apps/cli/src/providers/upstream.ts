@@ -72,11 +72,12 @@ export interface UpstreamApi {
    */
   readonly mayRefuse: (status: number) => boolean
   /**
-   * Whether the answer turns the request down for something about this
-   * account that another account may not share, such as a plan without the
-   * model asked for. `body` is given as for `limitsOf`.
+   * A request-specific or subscription-wide refusal warrants failover.
+   * A recheck only schedules a limits read; the client gets the refusal.
    */
-  readonly cannotServe: (answer: ProviderAnswer) => "request" | "subscription" | undefined
+  readonly cannotServe: (
+    answer: ProviderAnswer,
+  ) => "request" | "subscription" | "recheck" | undefined
   /** The limit windows the answer's headers report, `now` being the time in epoch milliseconds. */
   readonly windowsOf: (headers: Headers.Headers, now: number) => ReadonlyArray<ObservedWindow>
   /**

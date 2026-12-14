@@ -4,8 +4,7 @@ The daemon serves the built dashboard on its own listener (from source, the web 
 
 ## Sub-features
 
-- `dashboard-subscription` shows Subscription unavailable, hides the last limits in both tables, and offers Check again in account details.
-
+- `dashboard-subscription` shows Subscription unavailable, hides prior windows and reset offers, and offers Check again in account details. Signing in again triggers a subscription check before the account can serve.
 - `dashboard-served` answers `GET /`, `/accounts` and other page paths with the dashboard's `index.html` (`no-cache`) and `/assets/*` with immutable caching; an asset the build lacks, or a path outside it, is a 404; with no build found, `/` says to run `bun run build`.
 - `dashboard-pages` shows the usage Dashboard (heading `Dashboard`) at `/` and Accounts (heading `Accounts`) at `/accounts`; the sidebar's links `Dashboard` and `Accounts` move between them without reloading, keep the search params (`/?range=30d` → `/accounts?range=30d`), mark the current one `aria-current="page"`, and focus its heading; a reload or a pasted link opens the same page.
 - `dashboard-clean-load` loads with HTTP 200, title `agent-proxy`, no console errors and no page errors.
@@ -100,6 +99,8 @@ Preconditions:
 - **Dev server.** Run `verify web --dev`, then `verify browse /` and `verify browse /accounts`. Same results as Load, Dashboard, empty, and Pools and sidebar.
 
 - **Subscription access.** After [Claude subscription failover](./claude-proxy.md), run `verify browse /accounts`. Work stays enabled with `Subscription unavailable` and dashes for limits. Open Work and restore the fake's limits. Click **Check again**. Work returns to Active. Make the usage endpoint refuse Work, then click **Refresh limits** in the header. Work drops out of routing. Restore access and choose **Actions for Work** → **Refresh limits**. Work returns to priority 1 without a page reload.
+
+- **Deferred check.** While Work is unavailable, make its usage endpoint return 429 with `Retry-After: 120`. Open Work and click **Check again**. The dashboard shows `Limits check deferred` and `Try again in 2 min.` Neither a stale timestamp nor a Redeem button appears. In the [mixed blocked pool](./accounts.md), the Accounts callout includes sign-in, subscription access, and the first cooldown end.
 
 ## Gotchas
 

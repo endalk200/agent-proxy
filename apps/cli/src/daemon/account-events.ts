@@ -4,7 +4,7 @@ import type { Account } from "../accounts/account.ts"
 import { AccountChanges } from "../accounts/changes.ts"
 import { Router } from "../accounts/router.ts"
 import { AccountStore } from "../accounts/store.ts"
-import { LimitWindows } from "../usage/limit-windows.ts"
+import { LimitWindows, staleAt } from "../usage/limit-windows.ts"
 import { UsageStore } from "../usage/store.ts"
 import {
   accountEvents,
@@ -128,7 +128,14 @@ export class AccountEvents extends Context.Service<
       /** When `current` was worked out: a window that resets after it may have moved the pools. */
       let currentAt = first.readAt
 
-      /** Waits for a signal, or for the first running cooldown to end or known limit window to reset. */
+      let waitingUntil = Infinity
+      const deadlines = (id: string) => {
+        const windows = limits.known(id)
+        return [staleAt(windows), ...windows.map((w) => w.resetsAt)].filter(
+          (end) => end > currentAt,
+        )
+      }
+      /** Waits for a signal, cooldown end, reset, or loss of fresh headroom. */
       const untilChanged = Effect.flatMap(Clock.currentTimeMillis, (now) => {
         const cooldownEnds = current.accounts.flatMap((account) =>
           account.cooldownEndsAt === null ? [] : [Date.parse(account.cooldownEndsAt)],
@@ -137,15 +144,13 @@ export class AccountEvents extends Context.Service<
         // perhaps the order new sessions go in, with nothing written. One that
         // reset after `current` was worked out, even before this wait began,
         // is due at once: a busy watcher must not miss it.
-        const resets = current.accounts.flatMap((account) =>
-          limits
-            .known(account.id)
-            .flatMap((window) => (window.resetsAt > currentAt ? [window.resetsAt] : [])),
+        waitingUntil = Math.min(
+          ...cooldownEnds,
+          ...current.accounts.flatMap((account) => deadlines(account.id)),
         )
-        const ends = [...cooldownEnds, ...resets]
-        if (ends.length === 0) return changes.next
+        if (!Number.isFinite(waitingUntil)) return changes.next
         return Effect.timeoutOrElse(changes.next, {
-          duration: Math.max(0, Math.min(...ends) - now),
+          duration: Math.max(0, waitingUntil - now),
           orElse: () => Effect.void,
         })
       })
@@ -224,8 +229,15 @@ export class AccountEvents extends Context.Service<
 
       const nextLimits = yield* limits.subscribe
       yield* nextLimits.pipe(
-        Effect.flatMap((changed) => publish([{ type: "limits-changed", limits: changed }])),
-        Effect.andThen(lock.withPermit(repool)),
+        Effect.flatMap((changed) =>
+          Effect.gen(function* () {
+            yield* publish([{ type: "limits-changed", limits: changed }])
+            yield* lock.withPermit(repool)
+            // A poll can introduce the first deadline while the watcher sleeps.
+            if (deadlines(changed.accountId).some((end) => end < waitingUntil))
+              yield* changes.signal
+          }),
+        ),
         Effect.forever,
         Effect.forkScoped,
       )

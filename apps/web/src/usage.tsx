@@ -146,7 +146,13 @@ export function useUsageFeed(
       const turn = ++limitsTurn.current
       changedSince.current = new Map()
       client
-        .refreshLimits(accountId)
+        .refreshLimits(accountId, (seconds) =>
+          notify.show({
+            tone: "warn",
+            title: "Limits check deferred",
+            description: `The provider asked us to wait. Try again in ${seconds < 60 ? `${seconds}s` : `${Math.ceil(seconds / 60)} min`}.`,
+          }),
+        )
         .then(
           (all) => {
             if (turn !== limitsTurn.current) return

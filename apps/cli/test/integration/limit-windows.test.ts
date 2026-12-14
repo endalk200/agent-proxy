@@ -77,6 +77,62 @@ const claudeFiveHour = (percent: number, resetsAt: number) => ({
 
 layer(services)("limit windows", (it) => {
   it.effect(
+    "ambiguous Claude permission errors prompt one background check without changing the client response",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* makeHome({
+          accounts: [{ provider: "claude", id: "a" }],
+          prepare: ({ claude }) => claude.answerUsageWith(() => json(claudeUsage)),
+        })
+        yield* eventually(home.limits, (all) => windowsOf(all, "a").length > 0)
+        const error = {
+          error: {
+            type: "permission_error",
+            message: "OAuth authentication is currently not allowed for this organization.",
+          },
+        }
+        home.claude.answerApiWith(() => json(error, { status: 403 }))
+        home.claude.answerUsageWith(serverError)
+        expect(yield* home.claudeMessage()).toMatchObject({
+          status: 403,
+          text: JSON.stringify(error),
+        })
+        yield* eventually(
+          Effect.sync(() => home.claude.usageRequests().length),
+          (n) => n === 2,
+        )
+        yield* home.claudeMessage()
+        yield* settle()
+        expect(home.claude.usageRequests()).toHaveLength(2)
+        expect((yield* home.api("GET", "/api/accounts")).json.accounts[0].status).toBe("active")
+      }),
+  )
+
+  it.effect("a deferred single-account check reports the remaining provider wait", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome({
+        accounts: [{ provider: "claude", id: "a" }],
+        prepare: ({ claude }) => claude.answerUsageWith(denied),
+      })
+      yield* eventually(
+        home.api("GET", "/api/accounts"),
+        (r) => r.json.accounts[0].status === "subscription-unavailable",
+      )
+      home.claude.answerUsageWith(() =>
+        json({}, { status: 429, headers: { "retry-after": "120" } }),
+      )
+      const check = home.send("/api/limits/refresh", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accountId: "a" }),
+      })
+      yield* check
+      yield* TestClock.adjust("20 seconds")
+      expect((yield* check).headers.get("retry-after")).toBe("100")
+      expect(home.claude.usageRequests()).toHaveLength(2)
+    }),
+  )
+  it.effect(
     "Claude subscription refusal moves the session and stays excluded across restart until a successful limits check",
     () =>
       Effect.gen(function* () {
@@ -207,8 +263,15 @@ layer(services)("limit windows", (it) => {
           ? serverError()
           : json(claudeFiveHour(70, NOW + 5 * HOUR)),
       )
-      yield* TestClock.adjust("61 minutes")
+      yield* TestClock.adjust("30 minutes")
       yield* home.api("POST", "/api/limits/refresh", {})
+      const events = yield* home.events
+      yield* events.next("snapshot")
+      home.claude.answerUsageWith(serverError)
+      yield* TestClock.adjust("31 minutes")
+      expect(yield* events.next("pools-changed")).toMatchObject({
+        pools: [{ newSessionsOrder: ["b", "a"] }],
+      })
       expect((yield* accounts).json.pools[0].newSessionsOrder).toEqual(["b", "a"])
     }),
   )

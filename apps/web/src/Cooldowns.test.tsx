@@ -127,6 +127,29 @@ const allCooling = () =>
   })
 
 describe("a pool whose every account is cooling down", () => {
+  it("keeps the next reset visible alongside subscription and sign-in remedies", async () => {
+    show(
+      fakeDaemon({
+        accounts: [
+          account({ id: "a1", label: "Work", status: "subscription-unavailable" }),
+          account({
+            id: "a2",
+            label: "Home",
+            status: "cooling-down",
+            cooldownEndsAt: inMinutes(18),
+          }),
+          account({ id: "a3", label: "Lab", status: "needs-sign-in" }),
+        ],
+        pools: [{ provider: "claude", newSessionsAccountId: null }],
+      }),
+    )
+    const note = textOf(
+      within(await screen.findByRole("region", { name: "Claude" })).getByRole("note"),
+    )
+    expect(note).toContain("3:18 PM")
+    expect(note).toContain("subscription")
+    expect(note).toContain("sign in")
+  })
   it("says in its header when the first cooldown ends", async () => {
     show(allCooling())
 

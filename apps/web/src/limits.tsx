@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils"
 
-import type { AccountLimits, LimitWindow } from "./daemon-api.ts"
+import type { Account, AccountLimits, LimitWindow } from "./daemon-api.ts"
 import { age, money, timeText, until, weekdayText } from "./format.ts"
 import { Tip } from "./ui.tsx"
 
@@ -13,6 +13,12 @@ import { Tip } from "./ui.tsx"
 
 /** Numbers older than this are stale. */
 export const STALE_MS = 60 * 60_000
+
+/** An old snapshot can't tell us which windows or grants are still available. */
+export const visibleLimits = (
+  account: Account,
+  limits: ReadonlyMap<string, AccountLimits> | undefined,
+) => (account.status === "subscription-unavailable" ? undefined : limits?.get(account.id))
 
 export type LimitTone = "ok" | "warn" | "high" | "out"
 

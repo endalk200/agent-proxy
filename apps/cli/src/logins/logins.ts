@@ -24,6 +24,7 @@ import { type LoginView, toAccountView } from "../daemon/api.ts"
 import { ClaudeLogin } from "../providers/claude.ts"
 import { CodexLogin } from "../providers/codex.ts"
 import { type LoginAdapter, makePkce, ProviderLoginError } from "../providers/provider.ts"
+import { LimitPoller } from "../usage/poller.ts"
 
 /**
  * The logins the daemon runs to add or sign in again to accounts (ADR-0007).
@@ -165,6 +166,7 @@ export class Logins extends Context.Service<
     Logins,
     Effect.gen(function* () {
       const store = yield* AccountStore
+      const poller = yield* LimitPoller
       const router = yield* Router
       const adapters: Readonly<Record<Provider, LoginAdapter>> = {
         claude: yield* ClaudeLogin,
@@ -335,6 +337,9 @@ export class Logins extends Context.Service<
                 Effect.onExit((exit) =>
                   Effect.gen(function* () {
                     const ended = outcome(exit, yield* router.view)
+                    if (ended.account?.status === "subscription-unavailable") {
+                      yield* poller.recheck(ended.account.id, true)
+                    }
                     yield* Effect.logInfo("login finished").pipe(
                       Effect.annotateLogs({
                         login: id,

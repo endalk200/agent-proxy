@@ -42,6 +42,8 @@ export const Account = Schema.Struct({
   needsSignIn: Schema.Boolean,
   /** Claude explicitly refused organization-wide subscription access. */
   subscriptionUnavailable: Schema.optionalKey(Schema.Boolean),
+  /** Changes on sign-in and access transitions, not on routine token rotation. */
+  accessRevision: Schema.optionalKey(Schema.Int),
   addedAt: Schema.String,
   lastUsedAt: Schema.NullOr(Schema.String),
   credentials: Credentials,

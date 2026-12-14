@@ -47,7 +47,7 @@ import type {
   Pool,
   Provider,
 } from "./daemon-api.ts"
-import { LimitCell, type WindowColumn, windowColumns } from "./limits.tsx"
+import { LimitCell, type WindowColumn, windowColumns, visibleLimits } from "./limits.tsx"
 import type { Flash } from "./LiveUpdates.ts"
 import {
   accountsOf,
@@ -250,7 +250,9 @@ export function AccountsPage(props: {
   const columns = new Map(
     list.pools.map((pool) => [
       pool.provider,
-      windowColumns(accountsOf(list, pool.provider).map((account) => limits?.get(account.id))),
+      windowColumns(
+        accountsOf(list, pool.provider).map((account) => visibleLimits(account, limits)),
+      ),
     ]),
   )
   const widest = Math.max(0, ...[...columns.values()].map((pool) => pool.length))
@@ -325,7 +327,7 @@ function BlockedCallout(props: {
   const name = providerNames[props.provider]
   const { nextReset } = props.state
   const text = props.state.subscriptionUnavailable
-    ? `No ${name} account can take new sessions. Check subscription access and refresh limits, or enable another account.`
+    ? `No ${name} account can take new sessions. Check subscription access and refresh limits${props.state.needsSignIn ? ", or sign in again" : ""}.${nextReset === null ? "" : ` The first cooldown ends at ${clockText(nextReset, props.now)}.`}`
     : nextReset === null
       ? `Every enabled ${name} account needs sign-in, so ${clientsOf(props.provider)} get an error until you sign one in again.`
       : props.state.allCooling
@@ -612,8 +614,8 @@ function AccountRow(props: {
   const { account, controls, level, drop } = props
   const { readOnly } = controls
   const usage = useUsage()
-  const limits = usage.limits?.get(account.id)
-  const windows = account.status === "subscription-unavailable" ? undefined : limits?.windows
+  const limits = visibleLimits(account, usage.limits)
+  const windows = limits?.windows
   const refreshing = isRefreshing(usage, account.id)
   const [renaming, setRenaming] = useState(false)
   // A rename ended from the keyboard hands focus back to the label's button.

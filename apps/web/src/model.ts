@@ -221,6 +221,7 @@ export type PoolState =
       readonly nextReset: number | null
       readonly allCooling: boolean
       readonly subscriptionUnavailable: boolean
+      readonly needsSignIn: boolean
     }
 
 /** When `account`'s cooldown ends, in epoch milliseconds, if it is cooling down. */
@@ -244,6 +245,7 @@ export const poolState = (list: AccountList, pool: Pool): PoolState => {
     nextReset: resets.length === 0 ? null : Math.min(...resets),
     allCooling: resets.length === enabled.length,
     subscriptionUnavailable: enabled.some((a) => a.status === "subscription-unavailable"),
+    needsSignIn: enabled.some((a) => a.status === "needs-sign-in"),
   }
 }
 

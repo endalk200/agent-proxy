@@ -108,10 +108,12 @@ const formatPool = (pool: PoolView, accounts: ReadonlyArray<AccountView>, now: n
     .flatMap((account) => (account.cooldownEndsAt === null ? [] : [account.cooldownEndsAt]))
     .toSorted()[0]
   if (
-    firstFree === undefined &&
     accounts.some((a) => a.provider === pool.provider && a.status === "subscription-unavailable")
   ) {
-    return `No ${name} account can take new sessions. Check subscription access and refresh limits in the dashboard.`
+    const signIn = accounts.some(
+      (a) => a.provider === pool.provider && a.status === "needs-sign-in",
+    )
+    return `No ${name} account can take new sessions. Check subscription access and refresh limits in the dashboard${signIn ? ", or sign in again" : ""}.${firstFree === undefined ? "" : ` The first cooldown ends at ${clockText(firstFree, now)}.`}`
   }
   return firstFree === undefined
     ? `No ${name} account can take new sessions: each one needs sign-in or is disabled.`

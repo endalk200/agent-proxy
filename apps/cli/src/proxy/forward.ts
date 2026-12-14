@@ -15,13 +15,14 @@ import {
   HttpServerResponse,
 } from "effect/http"
 
-import { type Account, type Provider, providerNames } from "../accounts/account.ts"
+import { type Account, accountStatus, type Provider, providerNames } from "../accounts/account.ts"
 import { CredentialKeeper } from "../accounts/keeper.ts"
 import { type Cooldown, Router } from "../accounts/router.ts"
 import { AccountStore } from "../accounts/store.ts"
 import { AccountEvents } from "../daemon/account-events.ts"
 import type { ProxiedRequest, UpstreamApi } from "../providers/upstream.ts"
 import { LimitWindows } from "../usage/limit-windows.ts"
+import { LimitPoller } from "../usage/poller.ts"
 import { UsageStore } from "../usage/store.ts"
 import { type ClientName, noTokens, type TokenCounts, type UsageStatus } from "../usage/usage.ts"
 import { InFlight } from "./in-flight.ts"
@@ -329,9 +330,10 @@ export const forward = <I>(
       400,
       "invalid_request",
       accounts.some(
-        (other) => other.provider === provider && other.enabled && other.subscriptionUnavailable,
+        (other) =>
+          other.provider === provider && accountStatus(other, false) === "subscription-unavailable",
       )
-        ? `agent-proxy: no ${name} account available. Check subscription access and refresh limits in the dashboard.`
+        ? `agent-proxy: no ${name} account available. Check subscription access and refresh limits in the dashboard${accounts.some((other) => other.provider === provider && accountStatus(other, false) === "needs-sign-in") ? ", or sign in again" : ""}.`
         : accounts.some((other) => other.provider === provider)
           ? `agent-proxy: no ${name} account available, every account needs sign-in or is disabled. Run \`agent-proxy accounts\`.`
           : `agent-proxy: no ${name} account. Add one with \`agent-proxy accounts add ${provider}\`.`,
@@ -434,8 +436,7 @@ export const forward = <I>(
         const credentials = yield* keeper.credentialsFor(account)
         if (Option.isNone(credentials)) return Option.none()
         const answer = yield* send(account, credentials.value.accessToken)
-        if (answer.status !== 401)
-          return Option.some({ response: answer, credentials: credentials.value })
+        if (answer.status !== 401) return Option.some(answer)
 
         // The provider rejected the token: refresh once and retry on the same account.
         // A 401 that comes back after this is the account's to own: the caller
@@ -445,14 +446,11 @@ export const forward = <I>(
           credentials.value.accessToken,
         )
         if (Option.isSome(retry) && retry.value.accessToken === credentials.value.accessToken) {
-          return Option.some({ response: answer, credentials: credentials.value })
+          return Option.some(answer)
         }
         yield* discard(answer)
         if (Option.isNone(retry)) return Option.none()
-        return Option.some({
-          response: yield* send(account, retry.value.accessToken),
-          credentials: retry.value,
-        })
+        return Option.some(yield* send(account, retry.value.accessToken))
       })
 
       // Accounts this request found limited or unable to serve.
@@ -492,7 +490,7 @@ export const forward = <I>(
 
         const answer = yield* attempt(account)
         if (Option.isNone(answer)) continue
-        const { response, credentials } = answer.value
+        const response = answer.value
         yield* observeWindows(account, response.headers)
         if (response.status === 401) {
           refused = {
@@ -528,7 +526,9 @@ export const forward = <I>(
               : bodyText(buffered.body, buffered.headers["content-encoding"]),
         }
         const refusal = api.cannotServe(judged)
-        if (refusal !== undefined) {
+        if (refusal === "recheck") {
+          yield* (yield* LimitPoller).recheck(account.id)
+        } else if (refusal !== undefined) {
           if (refusal === "subscription") {
             yield* Effect.logWarning("subscription unavailable").pipe(
               Effect.annotateLogs({
@@ -537,10 +537,7 @@ export const forward = <I>(
                 status: response.status,
               }),
             )
-            yield* (yield* AccountStore).setSubscriptionUnavailable(
-              { ...account, credentials },
-              true,
-            )
+            yield* (yield* AccountStore).setSubscriptionUnavailable(account, true)
           }
           refused = { accountId: account.id, answer: buffered }
           continue
