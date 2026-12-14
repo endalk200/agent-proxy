@@ -981,7 +981,12 @@ layer(
         const claude = yield* fakeClaude
         const home = yield* makeHome(claude)
         claude.answerUsageWith((request) =>
-          Response.json({ ...usageAnswer, cedar_ember: limitResetStatus(request, [resetGrant()]) }),
+          Response.json({
+            ...usageAnswer,
+            cedar_ember: limitResetStatus(request, [
+              resetGrant({ ends_at: "2099-06-01T06:30:00Z" }),
+            ]),
+          }),
         )
         yield* home.runDaemon
         yield* home.add(alice, ["--label", "Work"])
