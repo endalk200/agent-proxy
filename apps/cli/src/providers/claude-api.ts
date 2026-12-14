@@ -16,6 +16,7 @@ import {
   finite,
   type Json,
   numberHeader,
+  parseObject,
   postRedeem,
   readUsageEndpoint,
   type RedeemAnswer,
@@ -36,6 +37,15 @@ import {
 
 /** The beta flag that lets an OAuth token call the API. */
 const OAUTH_BETA = "oauth-2025-04-20"
+
+/** A model or resource permission error does not disqualify the account. */
+const subscriptionDenied = (body: string) => {
+  const error = asObject(parseObject(body)?.["error"])
+  return (
+    error?.["type"] === "permission_error" &&
+    asObject(error["details"])?.["error_code"] === "oauth_not_allowed_for_organization"
+  )
+}
 
 /** `anthropic-beta` with the OAuth flag added, unless the client already sent it. */
 const withOAuthBeta = (beta: string | undefined): string => {
@@ -423,9 +433,11 @@ export class ClaudeApi extends Context.Service<ClaudeApi, UpstreamApi>()("agent-
         }),
         sessionOf: (request) => request.headers[SESSION_HEADER]?.trim() || undefined,
         limitsOf: (answer, now) => claudeLimits(answer.status, answer.headers, now),
-        // No Claude answer is known to turn down one account but not another.
-        mayRefuse: () => false,
-        cannotServe: () => false,
+        mayRefuse: (status) => status === 403,
+        cannotServe: ({ status, body }) =>
+          status === 403 && body !== undefined && subscriptionDenied(body)
+            ? "subscription"
+            : undefined,
         windowsOf: claudeWindows,
         usageOf: claudeUsage,
         readWindows: (_account, accessToken, now) =>
@@ -436,6 +448,7 @@ export class ClaudeApi extends Context.Service<ClaudeApi, UpstreamApi>()("agent-
             now,
             (body) => claudeEndpointWindows(body, now),
             (body) => Effect.succeed(claudeResets(body)),
+            subscriptionDenied,
           ),
         redeemReset: (account, accessToken, resetId, requestId) => {
           const organization = organizationOf(account.providerAccountId)

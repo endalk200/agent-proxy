@@ -19,6 +19,7 @@ export const statusLabels: Readonly<Record<AccountStatus, string>> = {
   active: "Active",
   "cooling-down": "Cooling down",
   "needs-sign-in": "Needs sign-in",
+  "subscription-unavailable": "Subscription unavailable",
   disabled: "Disabled",
   unknown: "Unknown",
 }
@@ -215,7 +216,12 @@ export const applyEvent = (list: AccountList, event: AccountEvent): AccountList 
 export type PoolState =
   | { readonly kind: "serving"; readonly account: Account }
   | { readonly kind: "off" }
-  | { readonly kind: "blocked"; readonly nextReset: number | null; readonly allCooling: boolean }
+  | {
+      readonly kind: "blocked"
+      readonly nextReset: number | null
+      readonly allCooling: boolean
+      readonly subscriptionUnavailable: boolean
+    }
 
 /** When `account`'s cooldown ends, in epoch milliseconds, if it is cooling down. */
 export const cooldownEnd = (account: Account): number | null =>
@@ -237,6 +243,7 @@ export const poolState = (list: AccountList, pool: Pool): PoolState => {
     kind: "blocked",
     nextReset: resets.length === 0 ? null : Math.min(...resets),
     allCooling: resets.length === enabled.length,
+    subscriptionUnavailable: enabled.some((a) => a.status === "subscription-unavailable"),
   }
 }
 

@@ -76,7 +76,7 @@ export interface UpstreamApi {
    * account that another account may not share, such as a plan without the
    * model asked for. `body` is given as for `limitsOf`.
    */
-  readonly cannotServe: (answer: ProviderAnswer) => boolean
+  readonly cannotServe: (answer: ProviderAnswer) => "request" | "subscription" | undefined
   /** The limit windows the answer's headers report, `now` being the time in epoch milliseconds. */
   readonly windowsOf: (headers: Headers.Headers, now: number) => ReadonlyArray<ObservedWindow>
   /**
@@ -154,7 +154,8 @@ export type WindowsRead =
     }
   /** The provider asked the daemon to wait `retryAfterMs` before reading again. */
   | { readonly _tag: "Busy"; readonly retryAfterMs: number }
-  | { readonly _tag: "Failed"; readonly reason: string }
+  | { readonly _tag: "SubscriptionUnavailable" }
+  | { readonly _tag: "Failed"; readonly reason: string; readonly status?: number }
 
 /** A provider's answer as its adapter judges its limits. */
 export interface ProviderAnswer {
@@ -252,9 +253,10 @@ export const readUsageEndpoint = (
   now: number,
   parse: (body: Json) => ReadonlyArray<ObservedWindow> | undefined,
   resets: (body: Json) => Effect.Effect<ResetsRead | undefined> = () => Effect.undefined,
+  subscriptionDenied?: (body: string) => boolean,
 ): Effect.Effect<WindowsRead> =>
   Effect.gen(function* () {
-    const read = yield* readWindowsOnly(http, url, headers, now, parse)
+    const read = yield* readWindowsOnly(http, url, headers, now, parse, subscriptionDenied)
     if (read._tag !== "Read") return read
     return { _tag: "Read", windows: read.windows, resets: yield* resets(read.body) } as const
   })
@@ -266,6 +268,7 @@ const readWindowsOnly = (
   headers: Readonly<Record<string, string>>,
   now: number,
   parse: (body: Json) => ReadonlyArray<ObservedWindow> | undefined,
+  subscriptionDenied?: (body: string) => boolean,
 ) =>
   Effect.gen(function* () {
     const response = yield* HttpClientRequest.get(url).pipe(
@@ -276,8 +279,11 @@ const readWindowsOnly = (
     if (response.status === 429) {
       return { _tag: "Busy", retryAfterMs: retryAfterMs(response.headers, now) } as const
     }
+    if (response.status === 403 && subscriptionDenied?.(yield* response.text)) {
+      return { _tag: "SubscriptionUnavailable" } as const
+    }
     if (response.status !== 200) {
-      return { _tag: "Failed", reason: `HTTP ${response.status}` } as const
+      return { _tag: "Failed", reason: `HTTP ${response.status}`, status: response.status } as const
     }
     const body = asObject(yield* response.json)
     const windows = body === undefined ? undefined : parse(body)

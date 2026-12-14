@@ -13,7 +13,13 @@ export type Provider = "claude" | "codex"
  * Where an account stands with its pool (see GLOSSARY.md). `unknown` stands
  * for a status a newer daemon reports that this dashboard does not know.
  */
-export type AccountStatus = "active" | "cooling-down" | "needs-sign-in" | "disabled" | "unknown"
+export type AccountStatus =
+  | "active"
+  | "cooling-down"
+  | "needs-sign-in"
+  | "subscription-unavailable"
+  | "disabled"
+  | "unknown"
 
 export interface Account {
   readonly id: string
@@ -445,6 +451,7 @@ const STATUSES: ReadonlyArray<AccountStatus> = [
   "active",
   "cooling-down",
   "needs-sign-in",
+  "subscription-unavailable",
   "disabled",
 ]
 const LOGIN_STATUSES: ReadonlyArray<LoginStatus> = [

@@ -540,6 +540,7 @@ const statusDot: Readonly<Record<AccountStatus | "removed", string>> = {
   active: "bg-success",
   "cooling-down": "bg-warning",
   "needs-sign-in": "bg-danger",
+  "subscription-unavailable": "bg-danger",
   disabled: "ring-1 ring-inset ring-muted-foreground",
   unknown: "ring-1 ring-inset ring-muted-foreground",
   removed: "ring-1 ring-inset ring-muted-foreground",
@@ -974,7 +975,8 @@ function LimitRow(props: {
 }) {
   const { account } = props
   const { limits } = useUsage()
-  const windows = limits?.get(account.id)?.windows
+  const windows =
+    account.status === "subscription-unavailable" ? undefined : limits?.get(account.id)?.windows
   return (
     <TableRow className="hover:bg-transparent">
       <TableHead scope="row" className="h-16 px-3 pl-0">

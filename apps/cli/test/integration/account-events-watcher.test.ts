@@ -60,6 +60,7 @@ const fakes = (options: {
             updateSettings: () => unused,
             remove: () => unused,
             updateCredentials: () => unused,
+            setSubscriptionUnavailable: () => unused,
             markUsed: () => unused,
           }),
         ),

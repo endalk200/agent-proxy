@@ -306,8 +306,12 @@ export class LimitWindows extends Context.Service<
       const known = (accountId: string) => current.get(accountId) ?? []
 
       const headroom = (accountId: string, now: number) => {
-        const used = known(accountId)
-          .filter((window) => ACCOUNT_WINDOWS.has(window.id) && window.resetsAt > now)
+        const windows = known(accountId).filter((window) => ACCOUNT_WINDOWS.has(window.id))
+        // As in the dashboard, numbers older than an hour are stale. An
+        // account we stopped hearing from shouldn't win ties as if full.
+        if (windows.length > 0 && windows.every((window) => now - window.asOf > 3_600_000)) return 0
+        const used = windows
+          .filter((window) => window.resetsAt > now)
           .map((window) => window.usedShare)
         return used.length === 0 ? undefined : Math.min(1, Math.max(0, 1 - Math.max(...used)))
       }

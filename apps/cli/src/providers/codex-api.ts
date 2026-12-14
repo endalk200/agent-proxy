@@ -338,7 +338,7 @@ export class CodexApi extends Context.Service<CodexApi, UpstreamApi>()("agent-pr
         sessionOf: codexSession,
         limitsOf: (answer, now) => codexLimits(answer.status, answer.headers, answer.body, now),
         mayRefuse: (status) => status === 400,
-        cannotServe: codexCannotServe,
+        cannotServe: (answer) => (codexCannotServe(answer) ? "request" : undefined),
         windowsOf: codexWindows,
         usageOf: codexUsage,
         readWindows: (account, accessToken, now) =>

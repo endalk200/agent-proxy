@@ -91,6 +91,13 @@ export const noticeFor = (event: AccountEvent, now: number): Notice | undefined 
             description: `It hit its plan's limit. agent-proxy skips it until ${end === null ? "the limit resets" : clockText(end, now)}.`,
           }
         }
+        case "subscription-unavailable":
+          return {
+            tone: "error",
+            title: `${label}: subscription unavailable`,
+            description:
+              "Claude refused subscription access. Check your plan or organization settings, then refresh limits.",
+          }
         case "needs-sign-in":
           return {
             tone: "error",
