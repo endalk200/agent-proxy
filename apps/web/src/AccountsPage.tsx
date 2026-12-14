@@ -188,7 +188,7 @@ export const statusTone: Readonly<
     color: "--warning",
   },
   "subscription-unavailable": {
-    badge: "border-danger/35 bg-danger/10 text-danger whitespace-normal",
+    badge: "border-danger/35 bg-danger/10 text-danger",
     dot: "bg-danger",
     color: "--danger",
   },
@@ -215,7 +215,11 @@ export function StatusBadge(props: { status: AccountStatus; className?: string }
   return (
     <Badge
       variant="outline"
-      className={cn("h-6 gap-1.5 rounded-md px-2 font-medium", tone.badge, props.className)}
+      className={cn(
+        "h-auto min-h-6 max-w-full gap-1.5 rounded-md px-2 font-medium whitespace-normal",
+        tone.badge,
+        props.className,
+      )}
     >
       <span className={cn("size-1.5 shrink-0 rounded-full", tone.dot)} aria-hidden="true" />
       {statusLabels[props.status]}

@@ -4,7 +4,7 @@ The daemon serves the built dashboard on its own listener (from source, the web 
 
 ## Sub-features
 
-- `dashboard-subscription` shows Subscription unavailable, hides prior windows and reset offers, and offers Check again in account details. Signing in again triggers a subscription check before the account can serve.
+- `dashboard-subscription` shows Subscription unavailable, hides prior windows and reset offers, and offers Check again in account details. When the status wraps, the badge grows to fit both lines. Signing in again triggers a subscription check before the account can serve.
 - `dashboard-served` answers `GET /`, `/accounts` and other page paths with the dashboard's `index.html` (`no-cache`) and `/assets/*` with immutable caching; an asset the build lacks, or a path outside it, is a 404; with no build found, `/` says to run `bun run build`.
 - `dashboard-pages` shows the usage Dashboard (heading `Dashboard`) at `/` and Accounts (heading `Accounts`) at `/accounts`; the sidebar's links `Dashboard` and `Accounts` move between them without reloading, keep the search params (`/?range=30d` → `/accounts?range=30d`), mark the current one `aria-current="page"`, and focus its heading; a reload or a pasted link opens the same page.
 - `dashboard-clean-load` loads with HTTP 200, title `agent-proxy`, no console errors and no page errors.
