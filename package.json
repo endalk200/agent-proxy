@@ -59,10 +59,10 @@
     "verify": "bun packages/sandbox/src/bin.ts"
   },
   "devDependencies": {
-    "@effect/tsgo": "0.69.0",
+    "@effect/tsgo": "0.74.3",
     "oxfmt": "0.78.0",
-    "oxlint": "1.93.0",
-    "oxlint-tsgolint": "7.0.2007",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
     "turbo": "2.11.11",
     "typescript": "catalog:"
   },
