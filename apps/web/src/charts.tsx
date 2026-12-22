@@ -46,8 +46,8 @@ import {
 const MOTION = motion({ transition: { type: "spring", stiffness: 180, damping: 26 } })
 
 /**
- * Model families that keep a fixed categorical slot (1–6), so a model's
- * colour never depends on its rank or on which other models are in the range.
+ * Model families that keep a fixed categorical slot (1–6), so a model's hue
+ * never depends on its rank or on which other models are in the range.
  * The order puts the models most often seen together in the most distinct
  * slots: Opus red, Sol blue, Sonnet green.
  */
@@ -94,9 +94,35 @@ export const slotColor = (index: number) =>
 /** The series that holds every model past the few a chart names. */
 export const OTHER = "Other"
 
-/** The colour of model `id`, or the neutral grey of `OTHER`. */
-export const seriesColor = (id: string) =>
-  id === OTHER ? "var(--chart-other)" : (SLOT_COLORS[modelSlot(id) - 1] ?? "var(--chart-other)")
+/** The first one- or two-digit number in an id and the one after it, skipping release dates. */
+const VERSION = /(?<!\d)(\d{1,2})(?:[.-](\d{1,2}))?(?!\d)/
+
+/**
+ * How light a version of a family is drawn, as a mix into its hue: the hue
+ * itself, lighter, lightest, darker. In this order Opus 5, 5.5 and 5.6 run
+ * from dark to light, and the palest step falls to few current models.
+ */
+const VERSION_STEPS = [undefined, "white 35%", "white 60%", "black 20%"]
+
+/**
+ * The lightness step, 0–3, of model `id`'s version. It comes from the version
+ * alone, so a model's colour never depends on which others are shown. Versions
+ * one minor apart never share a step, and the weight on the major version
+ * keeps the last few of each family apart across a major one too (Opus 5, 5.5
+ * and 5.6; Sol 5.6, 6, 6.1 and 6.2).
+ */
+const versionStep = (id: string): number => {
+  const [, major, minor] = VERSION.exec(id) ?? []
+  return (Number(major ?? 0) * 3 + Number(minor ?? 0)) % VERSION_STEPS.length
+}
+
+/** The colour of model `id`, its family's hue at its version's lightness, or the neutral grey of `OTHER`. */
+export const seriesColor = (id: string) => {
+  if (id === OTHER) return "var(--chart-other)"
+  const hue = slotColor(modelSlot(id) - 1)
+  const step = VERSION_STEPS[versionStep(id)]
+  return step === undefined ? hue : `color-mix(in oklab, ${hue}, ${step})`
+}
 
 /** How a series' numbers read: a value, a column's total, and an axis tick. */
 export const metricText: Record<
