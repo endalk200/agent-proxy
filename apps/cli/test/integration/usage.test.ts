@@ -649,7 +649,7 @@ layer(services)("usage", (it) => {
             limitHeaders,
           ),
         )
-        yield* home.claudeMessage({ model: "claude-sonnet-4-5" })
+        yield* home.claudeMessage({ model: "claude-sonnet-4-6" })
         home.codex.answerApiWith(() =>
           sse(
             streamedResponse({
@@ -675,7 +675,7 @@ layer(services)("usage", (it) => {
         )
         yield* home.codexResponse({ model: "gpt-made-up" })
 
-        // claude-sonnet-4-5 at $3 input, $0.30 cache read, $3.75 cache write and $15 output per
+        // claude-sonnet-4-6 at $3 input, $0.30 cache read, $3.75 cache write and $15 output per
         // million tokens: $0.021. gpt-5.4 at $2.50 input, $0.25 cache read and $15 output: $0.01125.
         const summary = yield* home.usage("summary", { range: "24h" })
         expect(summary.costUsd).toBeCloseTo(0.03225, 10)
@@ -693,7 +693,7 @@ layer(services)("usage", (it) => {
             row["partlyUnpriced"],
           ]),
         ).toEqual([
-          ["claude-sonnet-4-5", 13_500, expect.closeTo(0.021, 10), false],
+          ["claude-sonnet-4-6", 13_500, expect.closeTo(0.021, 10), false],
           ["gpt-5.4", 3400, expect.closeTo(0.01125, 10), false],
           ["gpt-made-up", 600, null, false],
         ])
@@ -702,17 +702,17 @@ layer(services)("usage", (it) => {
         // A cost series ranks models by cost and leaves the unpriced one out; a token series has it.
         const costs = yield* home.usage("series", { range: "24h", by: "model", metric: "cost" })
         expect(costs.metric).toBe("cost")
-        expect(costs.keys).toEqual(["claude-sonnet-4-5", "gpt-5.4"])
+        expect(costs.keys).toEqual(["claude-sonnet-4-6", "gpt-5.4"])
         const spent = costs.buckets.flatMap((bucket: { values: Record<string, number> }) =>
           Object.entries(bucket.values),
         )
         expect(spent).toEqual([
-          ["claude-sonnet-4-5", expect.closeTo(0.021, 10)],
+          ["claude-sonnet-4-6", expect.closeTo(0.021, 10)],
           ["gpt-5.4", expect.closeTo(0.01125, 10)],
         ])
         const tokens = yield* home.usage("series", { range: "24h", by: "model" })
         expect(tokens.metric).toBe("tokens")
-        expect(tokens.keys).toEqual(["claude-sonnet-4-5", "gpt-5.4", "gpt-made-up"])
+        expect(tokens.keys).toEqual(["claude-sonnet-4-6", "gpt-5.4", "gpt-made-up"])
 
         const accounts = yield* home.usage("breakdown", {
           range: "24h",
