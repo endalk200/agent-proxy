@@ -3,7 +3,7 @@ import { type HttpRouter, HttpServerResponse } from "effect/http"
 
 import type { Cooldown } from "../accounts/router.ts"
 import { CodexApi } from "../providers/codex-api.ts"
-import { type ErrorKind, forward, untilText } from "./forward.ts"
+import { coolingDownText, type ErrorKind, forward, untilText } from "./forward.ts"
 
 /**
  * The proxy's Codex routes: what Codex (as a custom provider named "OpenAI"
@@ -45,13 +45,13 @@ const openAiError = (status: number, kind: ErrorKind, message: string) =>
  * `usage_limit_reached` with `resets_at` (epoch seconds), which Codex shows
  * as the usage limit and when to try again.
  */
-const codexCoolingDown = (cooldown: Cooldown, now: number) => {
+const codexCoolingDown = (cooldown: Cooldown, now: number, model: string | undefined) => {
   const resetsIn = Math.max(1, Math.ceil((cooldown.until - now) / 1000))
   return HttpServerResponse.jsonUnsafe(
     {
       error: {
         type: "usage_limit_reached",
-        message: `agent-proxy: every Codex account is cooling down. The first is available again at ${untilText(cooldown.until)}.`,
+        message: `agent-proxy: ${coolingDownText("codex", model)}. The first is available again at ${untilText(cooldown.until)}.`,
         resets_at: Math.ceil(cooldown.until / 1000),
         resets_in_seconds: resetsIn,
       },

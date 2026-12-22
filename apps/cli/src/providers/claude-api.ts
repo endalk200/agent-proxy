@@ -71,33 +71,58 @@ const unified = (suffix: string) => `anthropic-ratelimit-unified-${suffix}`
  * What Claude's answer says about the account's limits (spike #6). A 429 is a
  * usage window running out when the overall or a window's `-status` is
  * `rejected`, and the account then cools down until the latest such window's
- * `-reset` (epoch seconds). Any other 429, such as a per-minute rate limit,
- * cools it down for `Retry-After` only, even when the answer also carries
- * window resets.
+ * `-reset` (epoch seconds). When only the overall status is `rejected` and
+ * its claim names a weekly window that is not the account's own, such as
+ * `seven_day_opus`, the window is the model's. A 5-hour or weekly window
+ * rejected without its reset lasts for `Retry-After`. Any other 429, such as a
+ * per-minute rate limit or a model the account may not use, lasts for
+ * `Retry-After` only, even when the answer also carries window resets.
  */
 const claudeLimits = (status: number, headers: Headers.Headers, now: number): LimitSignal => {
   if (status !== 429) return { _tag: "Within" }
+  const claim = headers[unified("representative-claim")]
+  const overall =
+    headers[unified("status")] === "rejected"
+      ? { name: claim, reset: numberHeader(headers, unified("reset")) }
+      : undefined
+  const ofModel = claim?.startsWith("seven_day_") === true
   const rejected = [
     ...WINDOWS.flatMap((window) =>
       headers[unified(`${window.prefix}-status`)] === "rejected"
         ? [{ name: window.name, reset: numberHeader(headers, unified(`${window.prefix}-reset`)) }]
         : [],
     ),
-    ...(headers[unified("status")] === "rejected"
-      ? [
-          {
-            name: headers[unified("representative-claim")],
-            reset: numberHeader(headers, unified("reset")),
-          },
-        ]
-      : []),
+    ...(overall === undefined || ofModel ? [] : [overall]),
   ]
   const latest = rejected
     .flatMap(({ name, reset }) => (reset === undefined ? [] : [{ name, reset }]))
     .toSorted((a, b) => b.reset - a.reset)[0]
-  return latest === undefined
+  if (latest !== undefined) {
+    return {
+      _tag: "WindowLimited",
+      resetsAt: latest.reset * 1000,
+      window: latest.name,
+      scope: "account",
+    }
+  }
+  // Only a window known to be the account's: a bare rejection may be the model's.
+  const own = rejected.find(({ name }) => WINDOWS.some((window) => window.name === name))
+  if (own !== undefined) {
+    return {
+      _tag: "WindowLimited",
+      resetsAt: now + retryAfterMs(headers, now),
+      window: own.name,
+      scope: "account",
+    }
+  }
+  return overall?.reset === undefined
     ? { _tag: "RateLimited", retryAfterMs: retryAfterMs(headers, now) }
-    : { _tag: "WindowLimited", resetsAt: latest.reset * 1000, window: latest.name }
+    : {
+        _tag: "WindowLimited",
+        resetsAt: overall.reset * 1000,
+        window: overall.name,
+        scope: "model",
+      }
 }
 
 /** The windows Claude's headers report: each one's `-utilization` (0 to 1) and `-reset` (epoch seconds). */

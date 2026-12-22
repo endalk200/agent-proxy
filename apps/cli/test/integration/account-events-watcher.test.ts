@@ -75,6 +75,7 @@ const fakes = (options: {
               newSessionsOrder: () => [],
             }),
             endWindowCooldown: () => unused,
+            windowsRead: () => unused,
           }),
         ),
         Layer.succeed(

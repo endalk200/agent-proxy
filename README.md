@@ -29,7 +29,7 @@ agent-proxy holds every account. Your clients sign in to nothing. They send requ
 
 - **One endpoint, every account.** Add as many Claude and Codex accounts as you have, and give them an order.
 - **Native routing.** Claude Code spends only Claude accounts, Codex only Codex accounts, and opencode either. Requests pass through in the provider's own format, and prompts are never rewritten.
-- **Failover before the client notices.** When an account hits a limit, the request moves to the next account and the session moves with it.
+- **Failover before the client notices.** When an account hits a limit, the request moves to the next account, and the session's work with that model stays there.
 - **Prompt cache stays warm.** A session stays on one account, so the provider's cache keeps working.
 - **A live dashboard.** Requests, tokens, cache hit rate, equivalent API cost, and every 5-hour and weekly limit window, as they happen.
 - **Local and private.** It runs on your machine. Accounts and usage live in files only you can read, and every request must carry the proxy key.
