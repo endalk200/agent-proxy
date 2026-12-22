@@ -397,7 +397,12 @@ export class AccountStore extends Context.Service<
             return Option.none<Account>()
           }
           const stored = yield* read(file)
-          if (Option.isNone(stored)) return stored
+          // Not the same as gone: the caller may hold tokens to store once it can be read.
+          if (Option.isNone(stored)) {
+            return yield* new AccountStoreError({
+              message: `Could not read account ${id} in ${dir}`,
+            })
+          }
           const next = change(stored.value)
           if (next === undefined) return stored
           const {

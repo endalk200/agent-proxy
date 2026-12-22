@@ -171,13 +171,11 @@ export const refreshFailed = Effect.fnUntraced(function* (
       reason: `${name} could not refresh the tokens now (HTTP ${response.status}).`,
     })
   }
-  // A request timeout and a redirect (never followed) refuse nothing either:
-  // only an answer about the refresh itself, a 4xx, refuses it.
-  if (
-    response.status >= 500 ||
-    response.status === 408 ||
-    (response.status >= 300 && response.status < 400)
-  ) {
+  // Only 400 and 401 are how OAuth refuses a refresh token (RFC 6749, 5.2).
+  // Anything else, such as a 403 from a firewall or for the country a VPN
+  // comes out in, says nothing about the token, and flagging the account for
+  // it would cost the owner a sign-in the network's recovery would not.
+  if (response.status !== 400 && response.status !== 401) {
     return yield* new RefreshOutcomeUnknown({
       reason: `${name} answered the refresh with HTTP ${response.status}, so whether it took the refresh token is unknown.`,
     })

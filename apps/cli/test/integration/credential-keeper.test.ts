@@ -44,6 +44,8 @@ const makeHome = (
     readonly tokenUrl?: string
     /** Tokens of an account for alice the daemon held before it started. */
     readonly seed?: Credentials
+    /** The file system the daemon sees, to make its writes fail. */
+    readonly fileSystem?: FileSystem.FileSystem
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -80,6 +82,7 @@ const makeHome = (
       )
     }
     const daemon = yield* startDaemon.pipe(
+      Effect.provideService(FileSystem.FileSystem, options.fileSystem ?? fs),
       Effect.provideService(
         ProviderEndpoints,
         ProviderEndpoints.of({
@@ -652,6 +655,83 @@ layer(services)("the credential keeper", (it) => {
       }),
   )
 
+  it.effect("a refresh turned away with a 403 leaves the account active and is tried again", () =>
+    Effect.gen(function* () {
+      const claude = yield* fakeClaude
+      const home = yield* makeHome(claude)
+      yield* home.signIn(alice)
+      // A firewall in the way, not Claude refusing the refresh token.
+      claude.refuseNextRefresh(403, { error: { type: "forbidden", message: "Not allowed" } })
+
+      yield* untilRefreshDue
+      yield* within3s("the first refresh", claude.refreshesArrived(1))
+      expect((yield* home.sendMessage).status).toBe(200)
+      yield* TestClock.adjust("5 minutes")
+      yield* within3s("the second refresh", claude.refreshesArrived(2))
+
+      expect((yield* home.sendMessage).status).toBe(200)
+      expect((yield* home.accounts).map((account) => account.status)).toEqual(["active"])
+      expect(upstreamTokens(claude)).toEqual([
+        "Bearer sk-ant-oat01-fake-1",
+        "Bearer sk-ant-oat01-fake-2",
+      ])
+    }),
+  )
+
+  it.effect("an expired token whose refresh failed is refreshed again within seconds", () =>
+    Effect.gen(function* () {
+      const claude = yield* fakeClaude
+      // The laptop wakes hours after the token expired, its network not up yet.
+      claude.dropNextRefresh()
+      const home = yield* makeHome(claude, {
+        seed: { ...claude.grant(alice), expiresAt: "1970-01-01T00:00:00.000Z" },
+      })
+      claude.answerApiWith(rejectToken("Bearer sk-ant-oat01-fake-1"))
+      yield* within3s("the first refresh", claude.refreshesArrived(1))
+
+      // Not at once: every request behind a failed refresh would send its own.
+      expect((yield* home.sendMessage).status).toBe(401)
+      expect(claude.refreshRequests()).toHaveLength(1)
+      yield* TestClock.adjust("10 seconds")
+      expect((yield* home.sendMessage).status).toBe(200)
+      expect(claude.refreshRequests()).toHaveLength(2)
+    }),
+  )
+
+  it.effect("refreshed tokens that cannot be stored are used, and stored once they can be", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const claude = yield* fakeClaude
+      let full = false
+      const home = yield* makeHome(claude, {
+        // A full disk: no file can be made, though those there can be read.
+        fileSystem: {
+          ...fs,
+          open: (path, options) =>
+            full ? fs.open(`${path}/no-space`, options) : fs.open(path, options),
+        },
+      })
+      yield* home.signIn(alice)
+      const stored = Effect.map(home.accountFiles, ([file]) =>
+        String(JSON.parse(file?.text ?? "{}").credentials.refreshToken),
+      )
+      full = true
+
+      yield* untilRefreshDue
+      yield* within3s("the refresh", claude.refreshesArrived(1))
+      expect((yield* home.sendMessage).status).toBe(200)
+      expect((yield* home.sendMessage).status).toBe(200)
+      expect(yield* stored).toBe("sk-ant-ort01-fake-1")
+
+      full = false
+      expect((yield* home.sendMessage).status).toBe(200)
+      expect(yield* stored).toBe("sk-ant-ort01-fake-2")
+      // The refresh token was spent once, not once a request.
+      expect(claude.refreshRequests()).toEqual(["sk-ant-ort01-fake-1"])
+      expect(new Set(upstreamTokens(claude))).toEqual(new Set(["Bearer sk-ant-oat01-fake-2"]))
+    }),
+  )
+
   it.effect("an account removed while its tokens refresh stays removed", () =>
     Effect.gen(function* () {
       const claude = yield* fakeClaude
@@ -675,6 +755,36 @@ layer(services)("the credential keeper", (it) => {
       expect((yield* home.accountFiles).map((file) => JSON.parse(file.text).email)).toEqual([
         bob.email,
       ])
+    }),
+  )
+
+  it.effect("an account removed while its refresh fails is never sent a request", () =>
+    Effect.gen(function* () {
+      const claude = yield* fakeClaude
+      const answer = Promise.withResolvers<Response>()
+      const arrived = Promise.withResolvers<void>()
+      const tokens = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () => {
+          arrived.resolve()
+          return answer.promise
+        },
+      })
+      yield* Effect.addFinalizer(() => Effect.promise(() => tokens.stop(true)))
+      const home = yield* makeHome(claude, {
+        tokenUrl: `http://127.0.0.1:${tokens.port}/`,
+        seed: { ...claude.grant(alice), expiresAt: "1970-01-01T01:00:30.000Z" },
+      })
+      // Due a refresh now, but before the keeper's next check: the request asks for it.
+      yield* TestClock.adjust("40 seconds")
+      const sending = yield* Effect.forkChild(home.sendMessage)
+      yield* within3s("the refresh", arrived.promise)
+      yield* home.fetchJson("/api/accounts/seeded", { method: "DELETE" })
+      answer.resolve(new Response("busy", { status: 503 }))
+
+      expect((yield* Fiber.join(sending)).status).toBe(400)
+      expect(claude.apiRequests()).toEqual([])
     }),
   )
 
