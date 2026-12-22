@@ -111,8 +111,8 @@ const makeHomeIn = (home?: string) =>
         )
       })
 
-    /** Sends a Claude message request as Claude Code does, in `session` when one is given. */
-    const claudeMessage = (session?: string) =>
+    /** Sends a Claude message request as Claude Code does, in `session` when one is given, for `model`. */
+    const claudeMessage = (session?: string, model = "claude-sonnet-4-5") =>
       Effect.gen(function* () {
         return yield* send("/v1/messages?beta=true", {
           method: "POST",
@@ -121,7 +121,7 @@ const makeHomeIn = (home?: string) =>
             "x-api-key": yield* key,
             ...(session === undefined ? {} : { "x-claude-code-session-id": session }),
           },
-          body: messagesBody,
+          body: JSON.stringify({ ...messagesBody, model }),
         })
       })
 
@@ -158,11 +158,10 @@ const makeHomeIn = (home?: string) =>
 
 const makeHome = makeHomeIn()
 
-const messagesBody = JSON.stringify({
-  model: "claude-sonnet-4-5",
+const messagesBody = {
   max_tokens: 64,
   messages: [{ role: "user", content: "hi" }],
-})
+}
 
 const responsesBody = {
   model: "gpt-6-luna",
@@ -180,6 +179,23 @@ const claudeAnswer = (status: number, headers: Readonly<Record<string, string>> 
       : { type: "error", error: { type: "rate_limit_error", message: "Rate limited." } },
     { status, headers: { ...limitHeaders, ...headers } },
   )
+
+/** A Claude API where only account `allowed` may use Fable; the others answer a request for it with a 429. */
+const fableOnlyOn =
+  (allowed: string, headers: Readonly<Record<string, string>> = {}) =>
+  async (request: Request) => {
+    const asked: unknown = JSON.parse(await request.text())
+    const fable =
+      typeof asked === "object" &&
+      asked !== null &&
+      "model" in asked &&
+      String(asked.model).includes("fable")
+    return fable && accountOf(request) !== allowed ? claudeAnswer(429, headers) : claudeAnswer(200)
+  }
+
+interface Status {
+  readonly status: string
+}
 
 /** A short streamed Codex answer with the usual limit headers. */
 const codexAnswer = () =>
@@ -512,10 +528,17 @@ layer(services)("routing a pool's accounts", (it) => {
       yield* home.seed("claude", "second", 2)
       home.claude.answerApiWith((request) =>
         accountOf(request) === "first"
-          ? claudeAnswer(429, { "retry-after": "30" })
+          ? claudeAnswer(429, {
+              "anthropic-ratelimit-unified-5h-status": "rejected",
+              "anthropic-ratelimit-unified-5h-reset": "1800",
+            })
           : claudeAnswer(200),
       )
       yield* home.claudeMessage()
+      expect(statusOf(yield* home.accounts, "first")).toEqual({
+        status: "cooling-down",
+        cooldownEndsAt: "1970-01-01T00:30:00.000Z",
+      })
       yield* home.api("PATCH", "/api/accounts/first", { enabled: false })
 
       expect(statusOf(yield* home.accounts, "first")).toEqual({
@@ -525,7 +548,7 @@ layer(services)("routing a pool's accounts", (it) => {
     }),
   )
 
-  it.effect("a per-minute 429 cools the account for Retry-After only, never a window", () =>
+  it.effect("a per-minute 429 lasts for Retry-After only, never a window", () =>
     Effect.gen(function* () {
       const home = yield* makeHome
       yield* home.seed("claude", "first", 1)
@@ -541,16 +564,163 @@ layer(services)("routing a pool's accounts", (it) => {
       )
 
       expect((yield* home.claudeMessage()).status).toBe(200)
-      expect(statusOf(yield* home.accounts, "first")).toEqual({
-        status: "cooling-down",
-        cooldownEndsAt: "1970-01-01T00:00:30.000Z",
-      })
       home.claude.answerApiWith(() => claudeAnswer(200))
-      yield* TestClock.adjust("30 seconds")
-      expect(statusOf(yield* home.accounts, "first").status).toBe("active")
+      yield* TestClock.adjust("29 seconds")
+      yield* home.claudeMessage()
+      yield* TestClock.adjust("1 second")
       yield* home.claudeMessage()
 
+      expect(home.servedBy("claude")).toEqual(["first", "second", "second", "first"])
+    }),
+  )
+
+  it.effect("a 429 for one model leaves the account Active, serving every other model", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome
+      yield* home.seed("claude", "first", 1)
+      yield* home.seed("claude", "second", 2)
+      yield* home.seed("claude", "third", 3)
+      // Only the third account may use Fable. The others answer with a 429
+      // that names no window and no Retry-After.
+      home.claude.answerApiWith(fableOnlyOn("third"))
+
+      yield* home.claudeMessage("opus", "claude-opus-5-5")
+      expect((yield* home.claudeMessage("fable", "claude-fable-5-2")).status).toBe(200)
+      expect((yield* home.accounts).accounts.map(({ status }: Status) => status)).toEqual([
+        "active",
+        "active",
+        "active",
+      ])
+      yield* home.claudeMessage("opus", "claude-opus-5-5")
+      yield* home.claudeMessage("fable", "claude-fable-5-2")
+      // Another Fable session skips the accounts that just refused it.
+      yield* home.claudeMessage("fable-2", "claude-fable-5-2")
+
+      expect(home.servedBy("claude")).toEqual([
+        "first",
+        "first",
+        "second",
+        "third",
+        "first",
+        "third",
+        "third",
+      ])
+    }),
+  )
+
+  it.effect("a model no account may use is answered with a limit, and the others still work", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome
+      yield* home.seed("claude", "first", 1)
+      yield* home.seed("claude", "second", 2)
+      home.claude.answerApiWith(fableOnlyOn("nobody"))
+
+      expect((yield* home.claudeMessage("s", "claude-fable-5-2")).status).toBe(429)
+      const again = yield* home.claudeMessage("s", "claude-fable-5-2")
+      expect(again.status).toBe(429)
+      expect(JSON.parse(again.text).error.message).toBe(
+        "agent-proxy: every Claude account is cooling down for claude-fable-5-2. The first is available again at 1970-01-01T00:01:00Z.",
+      )
+      expect((yield* home.claudeMessage("s", "claude-opus-5-5")).status).toBe(200)
       expect(home.servedBy("claude")).toEqual(["first", "second", "first"])
+    }),
+  )
+
+  it.effect("a subagent's model that has to move leaves its session's other model in place", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome
+      yield* home.seed("claude", "first", 1, { enabled: false })
+      yield* home.seed("claude", "second", 2)
+      yield* home.seed("claude", "third", 3)
+      home.claude.answerApiWith(fableOnlyOn("third"))
+
+      yield* home.claudeMessage("s", "claude-opus-5-5")
+      yield* home.api("PATCH", "/api/accounts/first", { enabled: true })
+      // A model new to the session joins it on its account, not the pool's first.
+      yield* home.claudeMessage("s", "claude-haiku-5-5")
+      yield* home.claudeMessage("s", "claude-fable-5-2")
+      // Past the refusals' minute, when only the session's bindings decide.
+      yield* TestClock.adjust("3 minutes")
+      yield* home.claudeMessage("s", "claude-opus-5-5")
+      yield* home.claudeMessage("s", "claude-fable-5-2")
+
+      expect(home.servedBy("claude")).toEqual([
+        "second",
+        "second",
+        "second",
+        "first",
+        "third",
+        "second",
+        "third",
+      ])
+    }),
+  )
+
+  it.effect("a model idle for an hour joins its session's account, not the pool's first", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome
+      yield* home.seed("claude", "first", 1, { enabled: false })
+      yield* home.seed("claude", "second", 2)
+
+      yield* home.claudeMessage("s", "claude-haiku-5-5")
+      yield* TestClock.adjust("59 minutes")
+      yield* home.claudeMessage("s", "claude-opus-5-5")
+      yield* home.api("PATCH", "/api/accounts/first", { enabled: true })
+      yield* TestClock.adjust("2 minutes")
+      yield* home.claudeMessage("s", "claude-haiku-5-5")
+
+      expect(home.servedBy("claude")).toEqual(["second", "second", "second"])
+    }),
+  )
+
+  it.effect("an account's own limit that gives no reset time still cools the whole account", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome
+      yield* home.seed("claude", "claude-one", 1)
+      yield* home.seed("codex", "codex-one", 1)
+      home.claude.answerApiWith(() =>
+        Response.json(
+          { type: "error", error: { type: "rate_limit_error", message: "Limit reached." } },
+          {
+            status: 429,
+            headers: { "retry-after": "90", "anthropic-ratelimit-unified-5h-status": "rejected" },
+          },
+        ),
+      )
+      home.codex.answerApiWith(() =>
+        Response.json(
+          { error: { type: "usage_limit_reached", message: "Limit" } },
+          { status: 429, headers: { "retry-after": "90" } },
+        ),
+      )
+
+      yield* home.claudeMessage()
+      yield* home.codexResponse()
+      const limited = { status: "cooling-down", cooldownEndsAt: "1970-01-01T00:01:30.000Z" }
+      expect(statusOf(yield* home.accounts, "claude-one")).toEqual(limited)
+      expect(statusOf(yield* home.accounts, "codex-one")).toEqual(limited)
+    }),
+  )
+
+  it.effect("a used-up weekly window of one model cools the account for that model only", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome
+      yield* home.seed("claude", "only", 1)
+      home.claude.answerApiWith(
+        fableOnlyOn("nobody", {
+          "anthropic-ratelimit-unified-status": "rejected",
+          "anthropic-ratelimit-unified-reset": "432000",
+          "anthropic-ratelimit-unified-representative-claim": "seven_day_fable",
+        }),
+      )
+
+      yield* home.claudeMessage("s", "claude-fable-5-2")
+      yield* TestClock.adjust("1 hour")
+      const again = yield* home.claudeMessage("s", "claude-fable-5-2")
+      expect(again.status).toBe(429)
+      expect(again.headers.get("anthropic-ratelimit-unified-reset")).toBe("432000")
+      expect((yield* home.claudeMessage("s", "claude-opus-5-5")).status).toBe(200)
+      expect(home.servedBy("claude")).toEqual(["only", "only"])
     }),
   )
 
@@ -619,7 +789,7 @@ layer(services)("routing a pool's accounts", (it) => {
       }),
   )
 
-  it.effect("a Codex 429 that is not a usage limit cools the account for Retry-After", () =>
+  it.effect("a Codex 429 that is not a usage limit lasts for Retry-After, for its model", () =>
     Effect.gen(function* () {
       const home = yield* makeHome
       yield* home.seed("codex", "first", 1)
@@ -634,10 +804,13 @@ layer(services)("routing a pool's accounts", (it) => {
       )
 
       expect((yield* home.codexResponse()).status).toBe(200)
-      expect(statusOf(yield* home.accounts, "first")).toEqual({
-        status: "cooling-down",
-        cooldownEndsAt: "1970-01-01T00:00:20.000Z",
-      })
+      home.codex.answerApiWith(codexAnswer)
+      yield* home.codexResponse({ body: { model: "gpt-6-sol" } })
+      yield* home.codexResponse()
+      yield* TestClock.adjust("20 seconds")
+      yield* home.codexResponse()
+
+      expect(home.servedBy("codex")).toEqual(["first", "second", "first", "second", "first"])
     }),
   )
 

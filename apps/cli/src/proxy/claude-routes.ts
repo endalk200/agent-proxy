@@ -3,7 +3,7 @@ import { type HttpRouter, HttpServerResponse } from "effect/http"
 
 import type { Cooldown } from "../accounts/router.ts"
 import { ClaudeApi } from "../providers/claude-api.ts"
-import { type ErrorKind, forward, untilText } from "./forward.ts"
+import { coolingDownText, type ErrorKind, forward, untilText } from "./forward.ts"
 
 /**
  * The proxy's Claude routes: what Claude Code (and opencode's Claude Agent,
@@ -37,7 +37,7 @@ const windowPrefixes: Readonly<Record<string, string>> = { five_hour: "5h", seve
  * headers say the limit was reached and when it resets, so Claude Code shows
  * "limit reached" with the reset time (spike #6).
  */
-const anthropicCoolingDown = (cooldown: Cooldown, now: number) => {
+const anthropicCoolingDown = (cooldown: Cooldown, now: number, model: string | undefined) => {
   const reset = String(Math.ceil(cooldown.until / 1000))
   const prefix = cooldown.window === undefined ? undefined : windowPrefixes[cooldown.window]
   return HttpServerResponse.jsonUnsafe(
@@ -45,7 +45,7 @@ const anthropicCoolingDown = (cooldown: Cooldown, now: number) => {
       type: "error",
       error: {
         type: "rate_limit_error",
-        message: `agent-proxy: every Claude account is cooling down. The first is available again at ${untilText(cooldown.until)}.`,
+        message: `agent-proxy: ${coolingDownText("claude", model)}. The first is available again at ${untilText(cooldown.until)}.`,
       },
     },
     {

@@ -1,5 +1,5 @@
 import { expect, layer } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
 
 import {
@@ -74,6 +74,31 @@ const claudeFiveHour = (percent: number, resetsAt: number) => ({
   ...claudeUsage,
   five_hour: { utilization: percent, resets_at: new Date(resetsAt).toISOString() },
 })
+
+/** Claude's answer when `claim`'s window is used up for the next five days. */
+const usedUp = (claim: string, headers: Readonly<Record<string, string>> = {}) =>
+  json(
+    { type: "error", error: { type: "rate_limit_error", message: "Limit reached." } },
+    {
+      status: 429,
+      headers: {
+        "anthropic-ratelimit-unified-status": "rejected",
+        "anthropic-ratelimit-unified-reset": String((NOW + 5 * 24 * HOUR) / 1000),
+        "anthropic-ratelimit-unified-representative-claim": claim,
+        ...headers,
+      },
+    },
+  )
+/** Claude's usage answer with `percent` of the weekly window used, and `fable` of Fable's. */
+const weekly = (percent: number, fable = percent) => ({
+  five_hour: { utilization: 0, resets_at: null },
+  seven_day: {
+    utilization: percent,
+    resets_at: new Date(NOW + 5 * 24 * HOUR).toISOString(),
+  },
+  limits: [modelLimit("Fable", fable, new Date(NOW + 5 * 24 * HOUR).toISOString())],
+})
+const served = () => json({ type: "message", usage: { input_tokens: 1, output_tokens: 1 } })
 
 layer(services)("limit windows", (it) => {
   it.effect(
@@ -448,6 +473,187 @@ layer(services)("limit windows", (it) => {
       ])
     }),
   )
+
+  it.effect("a read that shows room in the used-up window ends the account's cooldown", () =>
+    Effect.gen(function* () {
+      let used = 100
+      const home = yield* makeHome({
+        accounts: [{ provider: "claude", id: "work" }],
+        prepare: ({ claude }) => {
+          claude.answerUsageWith(() => json(weekly(used)))
+          claude.answerApiWith(() => usedUp("seven_day"))
+        },
+      })
+      const status = Effect.map(home.api("GET", "/api/accounts"), (answer) =>
+        String(answer.json.accounts[0].status),
+      )
+      const refresh = home.api("POST", "/api/limits/refresh", { accountId: "work" })
+      yield* eventually(home.limits, (all: Limits) => windowsOf(all, "work").length > 0)
+      yield* home.claudeMessage()
+      home.claude.answerApiWith(served)
+
+      // Still used up, or so nearly that the read may lag: the cooldown stays.
+      yield* TestClock.adjust("1 minute")
+      yield* refresh
+      expect(yield* status).toBe("cooling-down")
+      used = 97
+      yield* refresh
+      expect(yield* status).toBe("cooling-down")
+
+      // Claude reset everyone's limits early: the same window, empty again.
+      used = 0
+      yield* refresh
+      expect(yield* status).toBe("active")
+      expect((yield* home.claudeMessage()).status).toBe(200)
+    }),
+  )
+
+  it.effect("a read asked for before the limit was met never ends its cooldown", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome({
+        accounts: [{ provider: "claude", id: "work" }],
+        prepare: ({ claude }) => {
+          claude.answerUsageWith(() => json(weekly(50)))
+          claude.answerApiWith(() => usedUp("seven_day"))
+        },
+      })
+      yield* eventually(home.limits, (all: Limits) => windowsOf(all, "work").length > 0)
+      const arrived = Promise.withResolvers<void>()
+      const answer = Promise.withResolvers<Response>()
+      home.claude.answerUsageWith(() => {
+        arrived.resolve()
+        return answer.promise
+      })
+      const reading = yield* Effect.forkChild(
+        home.api("POST", "/api/limits/refresh", { accountId: "work" }),
+      )
+      yield* Effect.promise(() => arrived.promise)
+      yield* TestClock.adjust("1 second")
+      yield* home.claudeMessage()
+      answer.resolve(json(weekly(50)))
+      yield* Fiber.join(reading)
+
+      const accounts = yield* home.api("GET", "/api/accounts")
+      expect(accounts.json.accounts[0].status).toBe("cooling-down")
+    }),
+  )
+
+  it.effect("a read that shows room for a model ends that model's cooldown", () =>
+    Effect.gen(function* () {
+      let fable = 100
+      const home = yield* makeHome({
+        accounts: [{ provider: "claude", id: "work" }],
+        prepare: ({ claude }) => {
+          claude.answerUsageWith(() => json(weekly(10, fable)))
+          claude.answerApiWith(() => usedUp("seven_day_fable"))
+        },
+      })
+      const refresh = home.api("POST", "/api/limits/refresh", { accountId: "work" })
+      const ask = home.claudeMessage({ model: "claude-fable-5-2" })
+      yield* eventually(home.limits, (all: Limits) => windowsOf(all, "work").length > 0)
+      yield* ask
+      home.claude.answerApiWith(served)
+      yield* TestClock.adjust("1 minute")
+      yield* refresh
+      expect((yield* ask).status).toBe(429)
+
+      fable = 0
+      yield* refresh
+      expect((yield* ask).status).toBe(200)
+    }),
+  )
+
+  it.effect("a read that no longer lists a model's window goes by the account's own", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome({
+        accounts: [{ provider: "claude", id: "work" }],
+        prepare: ({ claude }) => {
+          claude.answerUsageWith(() => json({ ...weekly(0), limits: [] }))
+          claude.answerApiWith(() => usedUp("seven_day_opus"))
+        },
+      })
+      yield* eventually(home.limits, (all: Limits) => windowsOf(all, "work").length > 0)
+      yield* home.claudeMessage({ model: "claude-opus-5-5" })
+      home.claude.answerApiWith(served)
+      yield* TestClock.adjust("1 minute")
+      yield* home.api("POST", "/api/limits/refresh", { accountId: "work" })
+      expect((yield* home.claudeMessage({ model: "claude-opus-5-5" })).status).toBe(200)
+    }),
+  )
+
+  it.effect("a read that shows room ends a cooldown whose window Claude did not name", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome({
+        accounts: [{ provider: "claude", id: "work" }],
+        prepare: ({ claude }) => {
+          claude.answerUsageWith(() => json(weekly(0)))
+          claude.answerApiWith(() =>
+            json(
+              { type: "error", error: { type: "rate_limit_error", message: "Limit reached." } },
+              {
+                status: 429,
+                headers: {
+                  "anthropic-ratelimit-unified-status": "rejected",
+                  "anthropic-ratelimit-unified-reset": String((NOW + 24 * HOUR) / 1000),
+                },
+              },
+            ),
+          )
+        },
+      })
+      yield* eventually(home.limits, (all: Limits) => windowsOf(all, "work").length > 0)
+      yield* home.claudeMessage()
+      yield* TestClock.adjust("1 minute")
+      yield* home.api("POST", "/api/limits/refresh", { accountId: "work" })
+      const accounts = yield* home.api("GET", "/api/accounts")
+      expect(accounts.json.accounts[0].status).toBe("active")
+    }),
+  )
+
+  for (const order of [
+    [0, 1],
+    [1, 0],
+  ] as const) {
+    it.effect(
+      `a model's Retry-After outlives its used-up window, answered ${order[0] === 0 ? "after" : "before"} it`,
+      () =>
+        Effect.gen(function* () {
+          const waiting: Array<(response: Response) => void> = []
+          const home = yield* makeHome({
+            accounts: [{ provider: "claude", id: "work" }],
+            prepare: ({ claude }) => {
+              claude.answerUsageWith(() => json(weekly(0)))
+              claude.answerApiWith(() => new Promise<Response>((resolve) => waiting.push(resolve)))
+            },
+          })
+          const ask = home.claudeMessage({ model: "claude-fable-5-2" })
+          yield* eventually(home.limits, (all: Limits) => windowsOf(all, "work").length > 0)
+          const asking = yield* Effect.forEach([1, 2], () => Effect.forkChild(ask))
+          yield* eventually(
+            Effect.sync(() => waiting.length),
+            (count) => count === 2,
+          )
+          const answers = [
+            usedUp("seven_day_fable"),
+            json({ error: "slow down" }, { status: 429, headers: { "retry-after": "600" } }),
+          ]
+          for (const [n, which] of order.entries()) {
+            waiting[n]?.(answers[which] ?? served())
+            yield* settle()
+          }
+          yield* Effect.forEach(asking, Fiber.join)
+          home.claude.answerApiWith(served)
+
+          yield* TestClock.adjust("1 minute")
+          yield* home.api("POST", "/api/limits/refresh", { accountId: "work" })
+          const early = yield* ask
+          expect(early.status).toBe(429)
+          expect(early.headers.get("retry-after")).toBe("540")
+          yield* TestClock.adjust("9 minutes")
+          expect((yield* ask).status).toBe(200)
+        }),
+    )
+  }
 
   it.effect("an account that hits a limit keeps its used-up window beside its cooldown", () =>
     Effect.gen(function* () {

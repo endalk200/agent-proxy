@@ -34,7 +34,8 @@ import { ProxyKey } from "./proxy-key.ts"
  * the router chooses from that provider's pool. When the provider rejects the
  * account's token (401), the token is refreshed once and the request retried
  * on the same account. When it answers that the account hit a limit, the
- * account cools down and the request goes to the next account; when it turns
+ * account cools down, altogether or for the model asked for, and the request
+ * goes to the next account; when it turns
  * the request down for something only this account lacks, such as a plan
  * without the model, the request goes to the next account too. Nothing has
  * reached the client yet, so it never notices. Any other answer streams back
@@ -60,12 +61,18 @@ export type ErrorResponse = (
 /**
  * A provider's own limit answer, so its clients show when work can resume:
  * every account is cooling down, and `cooldown` ends first. `now` is the
- * current time in epoch milliseconds.
+ * current time in epoch milliseconds, and `model` the model asked for when an
+ * account is out for that model only.
  */
 export type CoolingDownResponse = (
   cooldown: Cooldown,
   now: number,
+  model: string | undefined,
 ) => HttpServerResponse.HttpServerResponse
+
+/** What is cooling down, for a client's message: "every Claude account is cooling down for claude-fable-5-2". */
+export const coolingDownText = (provider: Provider, model: string | undefined) =>
+  `every ${providerNames[provider]} account is cooling down${model === undefined ? "" : ` for ${model}`}`
 
 /** A cooldown's end for a client's message, to the second: "2026-11-17T15:42:00Z". */
 export const untilText = (until: number) => `${new Date(until).toISOString().slice(0, 19)}Z`
@@ -254,15 +261,16 @@ const markUsed = (account: Account) =>
     ),
   )
 
-/** The `model` a request's JSON body asks for, read without changing the body; `unknown` when it names none. */
+/** The `model` a request's JSON body asks for, if it names one, read without changing the body. */
 const modelOf = (request: ProxiedRequest) => {
+  if (request.body.byteLength === 0) return undefined
   try {
     const body: unknown = JSON.parse(decoder.decode(request.body))
     const model =
       typeof body === "object" && body !== null && "model" in body ? body.model : undefined
-    return typeof model === "string" && model.trim() !== "" ? model.trim() : "unknown"
+    return typeof model === "string" && model.trim() !== "" ? model.trim() : undefined
   } catch {
-    return "unknown"
+    return undefined
   }
 }
 
@@ -288,6 +296,34 @@ const clientOf = (headers: Headers.Headers): ClientName => {
   if (agent.startsWith("codex_") || headers["x-codex-window-id"]) return "codex"
   return "other"
 }
+
+/** The longest part of a limit's body the log keeps. */
+const LOGGED_BODY = 500
+
+/**
+ * Logs a provider's 429 in its own words, so a limit the proxy misreads can be
+ * told from the log. Each cools an account down, so they are few.
+ */
+const logLimit = (
+  account: Account,
+  model: string | undefined,
+  { headers, body }: { readonly headers: Headers.Headers; readonly body: string | undefined },
+) =>
+  Effect.logInfo("provider answered with a limit").pipe(
+    Effect.annotateLogs({
+      account: account.id,
+      model: model ?? "none named",
+      headers: Object.fromEntries(
+        Object.entries(headers).filter(
+          ([name]) =>
+            name === "retry-after" ||
+            name.includes("ratelimit") ||
+            /^x-codex-(primary|secondary)-/.test(name),
+        ),
+      ),
+      body: body?.slice(0, LOGGED_BODY) ?? "unreadable",
+    }),
+  )
 
 const isSuccess = (status: number) => status >= 200 && status < 300
 
@@ -379,10 +415,11 @@ export const forward = <I>(
       const api = yield* upstream
       const limits = yield* LimitWindows
       const session = api.sessionOf(proxied)
+      const model = modelOf(proxied)
       if (recordsUsage) {
         const usage = yield* UsageStore
         const events = yield* AccountEvents
-        const model = modelOf(proxied)
+        const recorded = model ?? "unknown"
         const client = clientOf(proxied.headers)
         // A store that cannot record never fails or holds up the response.
         record = (accountId, status, tokens = noTokens) =>
@@ -393,14 +430,22 @@ export const forward = <I>(
               at,
               provider,
               accountId,
-              model,
+              model: recorded,
               client,
               session,
               status,
               latencyMs: at - startedAt,
               tokens,
             })
-            yield* events.usageRecorded({ at, provider, accountId, model, client, status, tokens })
+            yield* events.usageRecorded({
+              at,
+              provider,
+              accountId,
+              model: recorded,
+              client,
+              status,
+              tokens,
+            })
           }).pipe(
             Effect.catchTag("UsageStoreError", (cause) =>
               Effect.logWarning("could not record usage").pipe(
@@ -463,12 +508,12 @@ export const forward = <I>(
       // it only when no other account can take the request.
       let refused: { readonly accountId: string; readonly answer: BufferedAnswer } | undefined
       for (;;) {
-        const choice = yield* router.choose(provider, session, tried)
+        const choice = yield* router.choose(provider, { session, model }, tried)
         if (choice._tag === "CoolingDown") {
           yield* record(choice.accountId, "limited")
           return limited?.accountId === choice.accountId && limited.answer.body !== undefined
             ? replay(limited.answer)
-            : coolingDown(choice.cooldown, yield* Clock.currentTimeMillis)
+            : coolingDown(choice.cooldown, yield* Clock.currentTimeMillis, choice.model)
         }
         if (choice._tag === "Unavailable") {
           // A limit this request met whose cooldown has already run out.
@@ -542,12 +587,13 @@ export const forward = <I>(
           refused = { accountId: account.id, answer: buffered }
           continue
         }
+        if (limit) yield* logLimit(account, model, judged)
         const signal = api.limitsOf(judged, yield* Clock.currentTimeMillis)
         // An answer that did not succeed leaves the session where it was: a
         // request that failed over to an account unable to serve it must not
         // keep the session there once its own account is back.
         const bound = isSuccess(response.status) ? session : undefined
-        yield* router.record(account, bound, signal, choice.seen)
+        yield* router.record(account, { session: bound, model }, signal, choice.seen)
         if (signal._tag === "Within") {
           yield* markUsed(account)
           // An answer read first is an error the client gets as it came.

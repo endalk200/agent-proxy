@@ -13,6 +13,7 @@ import {
 
 import type { Account, Credentials, Provider } from "../accounts/account.ts"
 import { CredentialKeeper } from "../accounts/keeper.ts"
+import { Router } from "../accounts/router.ts"
 import { AccountStore } from "../accounts/store.ts"
 import { AccountEvents } from "../daemon/account-events.ts"
 import { ClaudeApi } from "../providers/claude-api.ts"
@@ -34,6 +35,8 @@ import { LimitWindows } from "./limit-windows.ts"
  * - Accounts that need sign-in or are disabled are skipped, except that a
  *   disabled account is read right after the owner redeems one of its
  *   limit resets.
+ * - A read that shows room in a window an account is cooling down for ends
+ *   that cooldown.
  * - A read that fails leaves the last-known windows as they were, with their
  *   old "as of"; it is logged, never surfaced as an error.
  */
@@ -71,6 +74,7 @@ export class LimitPoller extends Context.Service<
       const store = yield* AccountStore
       const keeper = yield* CredentialKeeper
       const limits = yield* LimitWindows
+      const router = yield* Router
       const apis: Readonly<Record<Provider, UpstreamApi>> = {
         claude: yield* ClaudeApi,
         codex: yield* CodexApi,
@@ -137,6 +141,7 @@ export class LimitPoller extends Context.Service<
                   complete: true,
                   resets: result.resets,
                 })
+                yield* router.windowsRead(account, now)
                 if (account.subscriptionUnavailable && result.windows.length > 0) {
                   yield* store.setSubscriptionUnavailable(account, false)
                 }

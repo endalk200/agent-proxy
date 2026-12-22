@@ -42,8 +42,9 @@ import {
  * What the Codex backend's answer says about the account's limits. A 429
  * whose error is `usage_limit_reached` is the plan's usage running out for
  * the whole account, whichever model was asked for: the account cools down
- * until `resets_at` (epoch seconds), or for `resets_in_seconds`. Any other
- * 429 cools it down for `Retry-After` only.
+ * until `resets_at` (epoch seconds), for `resets_in_seconds`, or when it says
+ * neither, for `Retry-After`. Any other
+ * 429 lasts for `Retry-After` only.
  */
 const codexLimits = (
   status: number,
@@ -61,9 +62,12 @@ const codexLimits = (
         ? resetsAt * 1000
         : resetsIn !== undefined
           ? now + resetsIn * 1000
-          : undefined
-    if (until !== undefined) {
-      return { _tag: "WindowLimited", resetsAt: until, window: "usage_limit_reached" }
+          : now + retryAfterMs(headers, now)
+    return {
+      _tag: "WindowLimited",
+      resetsAt: until,
+      window: "usage_limit_reached",
+      scope: "account",
     }
   }
   return { _tag: "RateLimited", retryAfterMs: retryAfterMs(headers, now) }

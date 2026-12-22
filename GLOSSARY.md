@@ -23,7 +23,7 @@ All enabled accounts of one provider, any of which may serve that provider's req
 _Avoid_: Group, rotation
 
 **Cooldown**:
-The period an account sits out of its pool after hitting a provider limit (a used-up limit window, or a short rate limit), ending when the provider says the limit resets.
+The period an account sits out of its pool after hitting a provider limit, ending when the provider says the limit resets. A used-up limit window of the account's takes it out altogether; a short rate limit, or a used-up per-model window, only for the model asked for, and the account stays Active.
 _Avoid_: Ban, block, suspension
 
 **Account status**:
@@ -71,7 +71,7 @@ A coding agent that sends requests through the proxy, such as Claude Code, Codex
 _Avoid_: Consumer, app, tool
 
 **Session**:
-One conversation in a client, identified by the client itself, and the unit that stays on one account.
+One conversation in a client, identified by the client itself, and the unit that stays on one account, except for a model that account cannot serve.
 _Avoid_: Thread, conversation, chat
 
 **Proxy key**:

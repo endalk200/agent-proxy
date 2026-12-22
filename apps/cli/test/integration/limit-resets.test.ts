@@ -1,5 +1,5 @@
 import { expect, layer } from "@effect/vitest"
-import { DateTime, Effect, Fiber } from "effect"
+import { Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
 
 import {
@@ -384,7 +384,7 @@ layer(services)("limit resets", (it) => {
       }),
   )
 
-  it.effect("a redeem leaves a short Retry-After cooldown as it is", () =>
+  it.effect("a redeem leaves a short Retry-After wait as it is", () =>
     Effect.gen(function* () {
       const home = yield* makeHome({
         accounts: [{ provider: "claude", id: "work", providerAccountId: CLAUDE_ACCOUNT }],
@@ -397,8 +397,9 @@ layer(services)("limit resets", (it) => {
       yield* home.claudeMessage()
       const redeemed = yield* home.api("POST", redeemPath("work", "full-reset-2611"))
       expect(redeemed.json.outcome).toBe("redeemed")
-      const after = yield* home.api("GET", "/api/accounts")
-      expect(after.json.accounts[0]).toMatchObject({ status: "cooling-down" })
+      // The same model is not asked for again until the wait passes.
+      expect((yield* home.claudeMessage()).status).toBe(429)
+      expect(home.claude.apiRequests()).toHaveLength(1)
     }),
   )
 
@@ -612,7 +613,7 @@ layer(services)("limit resets", (it) => {
     }),
   )
 
-  it.effect("a redeem keeps a Retry-After cooldown that a longer window cooldown hid", () =>
+  it.effect("a redeem keeps a Retry-After wait that a longer window cooldown hid", () =>
     Effect.gen(function* () {
       const arrived: Array<(response: Response) => void> = []
       const home = yield* makeHome({
@@ -649,11 +650,11 @@ layer(services)("limit resets", (it) => {
 
       const redeemed = yield* home.api("POST", redeemPath("work", "full-reset-2611"))
       expect(redeemed.json.outcome).toBe("redeemed")
-      const after = yield* home.api("GET", "/api/accounts")
-      expect(after.json.accounts[0]).toMatchObject({
-        status: "cooling-down",
-        cooldownEndsAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 120_000)),
-      })
+      const waiting = yield* home.claudeMessage()
+      expect(waiting.status).toBe(429)
+      expect(waiting.headers.get("retry-after")).toBe("120")
+      yield* TestClock.adjust("2 minutes")
+      expect((yield* home.claudeMessage()).status).toBe(200)
     }),
   )
 
