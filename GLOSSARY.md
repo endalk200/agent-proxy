@@ -44,6 +44,22 @@ _Avoid_: Quota, rate limit, usage limit, headroom (that is the router's view of 
 The limit window of a usage-based plan: the most money its organization lets the account spend in a calendar month, with the money spent so far. Its share used is the money spent over the limit, and it resets on the 1st.
 _Avoid_: Budget, cap, credits, overage
 
+**Limit history**:
+How each limit window has moved: its share used and reset time each time either changed, from when the daemon first recorded it.
+_Avoid_: Usage history, snapshots, samples
+
+**Burn rate**:
+How fast a limit window is being spent, as the share of it used per day at the recent pace: the last hour for a 5-hour window, the last day for a weekly one, the last 7 days for a spend limit. A window with less limit history than that counts as spent evenly since it began.
+_Avoid_: Pace, velocity, usage rate
+
+**Runway**:
+What a limit window, or a whole pool's, comes to at its burn rate: when it runs out, if that is before it resets, or how much is left when it does. A pool's runway spends its accounts in priority order, leaves out each one cooling down until its cooldown ends, and refills each as it resets.
+_Avoid_: Forecast, projection, prediction
+
+**Capacity**:
+How much one account's limit window holds next to the same window of its pool's other accounts, so that a pool can be added up. It is measured from what the window's usage cost against the share it took, and taken from the plan's size, such as 20 for Max 20x, until enough has been spent, or when most of it was spent outside the proxy.
+_Avoid_: Weight, size, quota
+
 **Limit reset**:
 A single-use grant from the provider that refills some of an account's limit windows before they would reset on their own. The owner **redeems** it; an unredeemed one may expire.
 _Avoid_: Quota reset, reset credit, banked reset, grant, usage credits (those are pay-as-you-go billing past a limit)

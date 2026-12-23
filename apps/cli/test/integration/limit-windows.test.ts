@@ -320,9 +320,17 @@ layer(services)("limit windows", (it) => {
               label: "5-hour",
               usedPct: 12,
               resetsAt: 1_795_000_000_000,
+              burnPctPerDay: 99.69,
               asOf: NOW,
             },
-            { id: "weekly", label: "Weekly", usedPct: 34, resetsAt: 1_795_500_000_000, asOf: NOW },
+            {
+              id: "weekly",
+              label: "Weekly",
+              usedPct: 34,
+              resetsAt: 1_795_500_000_000,
+              burnPctPerDay: 30.22,
+              asOf: NOW,
+            },
           ],
           limitResets: [],
           canBuyReset: false,
@@ -468,8 +476,22 @@ layer(services)("limit windows", (it) => {
       })
       yield* home.codexResponse()
       expect(windowsOf(yield* home.limits, "cx")).toEqual([
-        { id: "five-hour", label: "5-hour", usedPct: 12, resetsAt: 1_795_000_000_000, asOf: NOW },
-        { id: "weekly", label: "Weekly", usedPct: 71, resetsAt: 1_795_500_000_000, asOf: NOW },
+        {
+          id: "five-hour",
+          label: "5-hour",
+          usedPct: 12,
+          resetsAt: 1_795_000_000_000,
+          burnPctPerDay: 99.69,
+          asOf: NOW,
+        },
+        {
+          id: "weekly",
+          label: "Weekly",
+          usedPct: 71,
+          resetsAt: 1_795_500_000_000,
+          burnPctPerDay: 63.11,
+          asOf: NOW,
+        },
       ])
     }),
   )
@@ -730,6 +752,7 @@ layer(services)("limit windows", (it) => {
                 label: "5-hour",
                 usedPct: 12,
                 resetsAt: 1_795_000_000_000,
+                burnPctPerDay: 99.69,
                 asOf: NOW,
               },
               {
@@ -737,6 +760,7 @@ layer(services)("limit windows", (it) => {
                 label: "Weekly",
                 usedPct: 34,
                 resetsAt: 1_795_500_000_000,
+                burnPctPerDay: 30.22,
                 asOf: NOW,
               },
               {
@@ -744,6 +768,7 @@ layer(services)("limit windows", (it) => {
                 label: "Fable weekly",
                 usedPct: 80,
                 resetsAt: fableResets,
+                burnPctPerDay: 20,
                 asOf: NOW,
               },
             ],
@@ -761,6 +786,7 @@ layer(services)("limit windows", (it) => {
                 label: "5-hour",
                 usedPct: 12,
                 resetsAt: 1_795_000_000_000,
+                burnPctPerDay: 99.69,
                 asOf: NOW,
               },
               {
@@ -768,6 +794,7 @@ layer(services)("limit windows", (it) => {
                 label: "Weekly",
                 usedPct: 34,
                 resetsAt: 1_795_500_000_000,
+                burnPctPerDay: 30.22,
                 asOf: NOW,
               },
             ],
@@ -1079,7 +1106,13 @@ layer(services)("limit windows", (it) => {
       yield* TestClock.adjust("3 hours")
       yield* home.restart
       yield* settle()
-      expect(yield* home.limits).toEqual(before)
+      // Three hours unspent slow the burn rate; nothing else moves.
+      const slower = windowsOf(before, "work").map((window) =>
+        // The last hour spent none of the 5-hour window. The weekly one's 34%
+        // took 27 hours, 21 of which are in the last day.
+        Object.assign({}, window, { burnPctPerDay: window["id"] === "weekly" ? 26.44 : 0 }),
+      )
+      expect(windowsOf(yield* home.limits, "work")).toEqual(slower)
     }),
   )
 

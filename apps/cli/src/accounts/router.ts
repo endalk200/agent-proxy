@@ -2,6 +2,7 @@ import { Clock, Context, DateTime, Duration, Effect, Layer } from "effect"
 
 import { LimitWindows } from "../usage/limit-windows.ts"
 import { UsageStore } from "../usage/store.ts"
+import { isWindowOf } from "../usage/usage.ts"
 import { type Account, type AccountStatus, accountStatus, type Provider } from "./account.ts"
 import { AccountChanges } from "./changes.ts"
 import { AccountStore, type AccountStoreError } from "./store.ts"
@@ -143,12 +144,6 @@ interface Binding {
 }
 
 const bindingKey = (provider: Provider, session: string) => `${provider}\u0000${session}`
-
-const letters = (text: string) => text.toLowerCase().replaceAll(/[^a-z0-9]/g, "")
-
-/** Whether per-model weekly window `id`, such as `weekly:Fable`, is `model`'s, such as `claude-fable-5-2`. */
-const isWindowOf = (id: string, model: string) =>
-  id.startsWith("weekly:") && letters(model).includes(letters(id.slice("weekly:".length)))
 
 const logCoolingDown = (account: Account, cooldown: Cooldown, model?: string) =>
   Effect.logInfo("account cooling down").pipe(

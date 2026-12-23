@@ -976,6 +976,9 @@ layer(services)("usage", (it) => {
       expect(summary.status).toBe(500)
       expect(summary.json.error).toContain("Usage is not recorded")
       expect(summary.json.error).toContain(file)
+      const history = yield* home.api("GET", "/api/limits/history")
+      expect(history.status).toBe(500)
+      expect(history.json.error).toContain("Usage is not recorded")
       // The damaged file is left for the owner to look at.
       expect(yield* fs.readFileString(file)).toContain("not a database")
     }),

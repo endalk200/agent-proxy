@@ -7,6 +7,7 @@ import { Clock, Context, Data, Effect, Layer } from "effect"
 import type { Provider } from "../accounts/account.ts"
 import { ensurePrivateDirectory } from "../atomic-file.ts"
 import { resolveDataDir } from "../paths.ts"
+import type { HistoryPoint } from "./burn.ts"
 import { contextSizes, costOf } from "./prices.ts"
 import { bucketIndex, resolveRange, type ResolvedRange, type UsageRange } from "./ranges.ts"
 import {
@@ -23,8 +24,8 @@ import {
 /**
  * The usage store (ADR-0009): one SQLite file, `usage.sqlite` in the data
  * directory, that the daemon alone opens. It keeps a row per proxied
- * generation request, forever, each account's last-known limit windows,
- * limit resets and running cooldown, and the name of every account the daemon has held, so
+ * generation request, forever, each account's last-known limit windows and
+ * how they moved, limit resets and running cooldown, and the name of every account the daemon has held, so
  * usage of an account since removed still says whose it was.
  * Callers record rows and windows and ask range questions; none of them sees
  * SQL, and equivalent cost is computed here at query time, never stored.
@@ -39,6 +40,19 @@ export class UsageStoreError extends Data.TaggedError("UsageStoreError")<{
 export interface StoredCooldown {
   readonly until: number
   readonly window: string | undefined
+}
+
+/** How one limit window moved: its readings, oldest first, each standing until the next. */
+export interface WindowHistory {
+  readonly accountId: string
+  readonly windowId: string
+  readonly points: ReadonlyArray<HistoryPoint>
+}
+
+/** The equivalent cost of the tokens spent on one model; none when it is unpriced. */
+export interface ModelCost {
+  readonly model: string
+  readonly costUsd: number | undefined
 }
 
 /** A range question: `range` in the viewer's zone `tz`, about one account or all. */
@@ -153,13 +167,30 @@ export class UsageStore extends Context.Service<
       ReadonlyMap<string, ReadonlyArray<KnownWindow>>,
       UsageStoreError
     >
-    /** Stores `windows` for `accountId`, replacing those with the same ids, and drops `removed`. */
+    /**
+     * How every last-known limit window moved since `since`, starting from
+     * the reading that still stood then.
+     */
+    readonly history: (
+      since: number,
+    ) => Effect.Effect<ReadonlyArray<WindowHistory>, UsageStoreError>
+    /** The equivalent cost of `accountId`'s usage after `from` and up to `to`, by model. */
+    readonly costBetween: (
+      accountId: string,
+      from: number,
+      to: number,
+    ) => Effect.Effect<ReadonlyArray<ModelCost>, UsageStoreError>
+    /**
+     * Stores `windows` for `accountId`, replacing those with the same ids,
+     * drops `removed`, and adds `moved` to the limit history.
+     */
     readonly saveWindows: (
       accountId: string,
       windows: ReadonlyArray<KnownWindow>,
       removed: ReadonlyArray<string>,
+      moved: ReadonlyArray<KnownWindow>,
     ) => Effect.Effect<void, UsageStoreError>
-    /** Forgets `accountId`'s limit windows and limit resets; its usage rows stay. */
+    /** Forgets `accountId`'s limit windows, their history and its limit resets; its usage rows stay. */
     readonly forgetWindows: (accountId: string) => Effect.Effect<void, UsageStoreError>
     /** Every account's last-known limit resets. */
     readonly resets: Effect.Effect<ReadonlyMap<string, KnownResets>, UsageStoreError>
@@ -268,6 +299,8 @@ const unavailable = (reason: string) => {
     series: () => refused,
     breakdown: () => refused,
     windows: Effect.succeed(new Map()),
+    history: () => refused,
+    costBetween: () => refused,
     saveWindows: () => Effect.void,
     forgetWindows: () => Effect.void,
     resets: Effect.succeed(new Map()),
@@ -353,6 +386,17 @@ const MIGRATIONS: ReadonlyArray<string> = [
    ALTER TABLE limit_windows ADD COLUMN spend_limit_minor INTEGER;
    ALTER TABLE limit_windows ADD COLUMN spend_currency TEXT;
    ALTER TABLE limit_windows ADD COLUMN spend_exponent INTEGER;`,
+  // How each limit window moved: a row when its share used or its reset changed.
+  `CREATE TABLE limit_history (
+     account_id TEXT NOT NULL,
+     window_id TEXT NOT NULL,
+     at INTEGER NOT NULL,
+     used_share REAL NOT NULL,
+     resets_at INTEGER NOT NULL,
+     PRIMARY KEY (account_id, window_id, at)
+   ) WITHOUT ROWID;
+   INSERT INTO limit_history (account_id, window_id, at, used_share, resets_at)
+     SELECT account_id, window_id, as_of, used_share, resets_at FROM limit_windows;`,
 ]
 
 const openDatabase = (file: string) => {
@@ -410,7 +454,7 @@ interface Group {
   readonly reasoning: number
 }
 
-const groupTokens = (group: Group): TokenCounts => ({
+const groupTokens = (group: Omit<Group, "slot" | "account_id" | "status" | "n">): TokenCounts => ({
   uncached: group.uncached,
   cacheRead: group.cache_read,
   cacheWrite: group.cache_write,
@@ -514,6 +558,38 @@ const make = (db: Database) => {
        spend_used_minor = excluded.spend_used_minor,
        spend_limit_minor = excluded.spend_limit_minor,
        spend_currency = excluded.spend_currency, spend_exponent = excluded.spend_exponent`,
+  )
+  const insertHistory = db.query(
+    `INSERT OR REPLACE INTO limit_history (account_id, window_id, at, used_share, resets_at)
+     VALUES ($account, $id, $at, $used, $resets)`,
+  )
+  // Each known window's readings since $since, and the one that still stood
+  // then. CROSS JOIN keeps SQLite on the few windows first, so it seeks in
+  // the history, which grows forever, rather than scanning it.
+  const historySince = db.query<
+    { account_id: string; window_id: string; at: number; used_share: number; resets_at: number },
+    { since: number }
+  >(
+    `SELECT h.account_id, h.window_id, h.at, h.used_share, h.resets_at
+     FROM limit_windows AS w CROSS JOIN limit_history AS h
+       ON h.account_id = w.account_id AND h.window_id = w.window_id
+       AND h.at >= COALESCE(
+         (SELECT MAX(at) FROM limit_history
+          WHERE account_id = w.account_id AND window_id = w.window_id AND at <= $since), 0)
+     ORDER BY h.account_id, h.window_id, h.at`,
+  )
+  const deleteHistory = db.query("DELETE FROM limit_history WHERE account_id = $account")
+  const spentOne = db.query<
+    Omit<Group, "slot" | "account_id" | "status" | "n">,
+    { from: number; to: number; account: string }
+  >(
+    `SELECT model, ${CONTEXT_BAND} AS band,
+       SUM(uncached) AS uncached, SUM(cache_read) AS cache_read, SUM(cache_write) AS cache_write,
+       SUM(cache_write_1h) AS cache_write_1h,
+       SUM(output) AS output, SUM(reasoning) AS reasoning
+     FROM usage WHERE at > $from AND at <= $to AND account_id = $account
+     GROUP BY model, band
+     HAVING SUM(uncached + cache_read + cache_write + output) > 0`,
   )
   const deleteWindow = db.query(
     "DELETE FROM limit_windows WHERE account_id = $account AND window_id = $id",
@@ -783,13 +859,45 @@ const make = (db: Database) => {
     return byAccount
   })
 
+  const history = (since: number) =>
+    attempt("Could not read the limit history", () => {
+      const histories: Array<WindowHistory & { readonly points: Array<HistoryPoint> }> = []
+      for (const row of historySince.all({ since })) {
+        let last = histories.at(-1)
+        if (last?.accountId !== row.account_id || last.windowId !== row.window_id) {
+          last = { accountId: row.account_id, windowId: row.window_id, points: [] }
+          histories.push(last)
+        }
+        last.points.push({ at: row.at, usedShare: row.used_share, resetsAt: row.resets_at })
+      }
+      return histories
+    })
+
+  const costBetween = (accountId: string, from: number, to: number) =>
+    attempt("Could not read the usage store", () =>
+      spentOne.all({ from, to, account: accountId }).map((group) => ({
+        model: group.model,
+        costUsd: costOf(group.model, groupTokens(group), group.band),
+      })),
+    )
+
   const saveWindows = (
     accountId: string,
     known: ReadonlyArray<KnownWindow>,
     removed: ReadonlyArray<string>,
+    moved: ReadonlyArray<KnownWindow>,
   ) =>
     attempt("Could not save the limit windows", () => {
       db.transaction(() => {
+        for (const window of moved) {
+          insertHistory.run({
+            account: accountId,
+            id: window.id,
+            at: window.asOf,
+            used: window.usedShare,
+            resets: window.resetsAt,
+          })
+        }
         for (const window of known) {
           upsertWindow.run({
             account: accountId,
@@ -812,6 +920,7 @@ const make = (db: Database) => {
     attempt("Could not forget the limit windows", () => {
       db.transaction(() => {
         deleteWindows.run({ account: accountId })
+        deleteHistory.run({ account: accountId })
         deleteResets.run({ account: accountId })
         deleteOffer.run({ account: accountId })
       })()
@@ -918,6 +1027,8 @@ const make = (db: Database) => {
     series,
     breakdown,
     windows,
+    history,
+    costBetween,
     saveWindows,
     forgetWindows,
     resets,

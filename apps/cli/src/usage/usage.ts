@@ -113,6 +113,12 @@ export const windowLabel = (id: string) =>
   BASE_WINDOWS[id]?.label ??
   (id.startsWith("weekly:") ? `${id.slice("weekly:".length)} weekly` : id)
 
+const letters = (text: string) => text.toLowerCase().replaceAll(/[^a-z0-9]/g, "")
+
+/** Whether per-model weekly window `id`, such as `weekly:Fable`, is `model`'s, such as `claude-fable-5-2`. */
+export const isWindowOf = (id: string, model: string) =>
+  id.startsWith("weekly:") && letters(model).includes(letters(id.slice("weekly:".length)))
+
 /** Orders windows as the dashboard's columns go: 5-hour, Weekly, per-model weeklies, Monthly. */
 export const compareWindows = (a: { readonly id: string }, b: { readonly id: string }) =>
   (BASE_WINDOWS[a.id]?.order ?? 2) - (BASE_WINDOWS[b.id]?.order ?? 2) ||
