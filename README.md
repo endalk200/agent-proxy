@@ -15,7 +15,7 @@ moves to the next one when a limit hits, and shows you what you used.
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Status: early](https://img.shields.io/badge/status-early-orange)
 
-<img src="docs/assets/dashboard.gif" alt="The agent-proxy dashboard: live request, token, cache, and cost totals, a token trend by model, limit windows per account, and the Accounts page with Claude and Codex pools" width="100%">
+<img src="docs/assets/dashboard.gif" alt="The agent-proxy dashboard: live request, token, cache, and cost totals, a token trend by model, limit windows per account, and the Accounts page with each pool's runway and its accounts" width="100%">
 
 </div>
 
