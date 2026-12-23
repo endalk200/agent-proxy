@@ -35,7 +35,7 @@ import {
  * module keeps what the dashboard promises around them: a model keeps its
  * colour, the trend's columns can be read one by one with the arrow keys, and
  * every chart says in words what it shows. Marks follow the dataviz skill:
- * 2px lines, columns at most 24px wide, a 2px surface gap between stacked
+ * 1.5 to 2px lines, columns at most 24px wide, a 2px surface gap between stacked
  * segments, a hairline grid, a crosshair or per-column tooltip.
  *
  * Every chart draws through TanStack's motion renderer: columns grow from
@@ -49,7 +49,7 @@ const MOTION = motion({ transition: { type: "spring", stiffness: 180, damping: 2
  * Model families that keep a fixed categorical slot (1–6), so a model's hue
  * never depends on its rank or on which other models are in the range.
  * The order puts the models most often seen together in the most distinct
- * slots: Opus red, Sol blue, Sonnet green.
+ * slots: Opus orange, Sol blue, Sonnet green.
  */
 const FAMILIES = ["opus", "sol", "sonnet", "haiku", "fable", "astra"]
 
@@ -69,9 +69,9 @@ export const hashOf = (id: string): number => {
 }
 
 /**
- * The theme colour of each slot. The theme's red and green sit far apart in
- * the order, so the two adjacent slots most likely to be stacked together are
- * never the pair colour-blind readers confuse most.
+ * The theme colour of each slot, ordered so that slots next to each other,
+ * the likeliest to be stacked together, are never a pair colour-blind readers
+ * confuse.
  */
 const SLOT_COLORS = [
   "var(--chart-1)",
@@ -102,7 +102,7 @@ const VERSION = /(?<!\d)(\d{1,2})(?:[.-](\d{1,2}))?(?!\d)/
  * itself, lighter, lightest, darker. In this order Opus 5, 5.5 and 5.6 run
  * from dark to light, and the palest step falls to few current models.
  */
-const VERSION_STEPS = [undefined, "white 35%", "white 60%", "black 20%"]
+const VERSION_STEPS = [undefined, "white 28%", "white 52%", "black 24%"]
 
 /**
  * The lightness step, 0–3, of model `id`'s version. It comes from the version
@@ -230,8 +230,8 @@ function TipRow(props: { color: string; value: string; name: string }) {
   )
 }
 
-/** The chart's text and guides: muted ink, a faint grid, in the page's font. */
-export const CHART_INK = "text-muted-foreground [&_text]:font-sans"
+/** The chart's text and guides: muted ink, a faint grid, in the metadata font. */
+export const CHART_INK = "text-muted-foreground [&_text]:font-mono"
 
 // ------------------------------------------------------------------ sparkline
 
@@ -278,7 +278,7 @@ export function Sparkline(props: {
                 x: "i",
                 y: "v",
                 fill: "var(--primary)",
-                fillOpacity: 0.14,
+                fillOpacity: 0.08,
               }),
             ]
           : []),
@@ -286,7 +286,7 @@ export function Sparkline(props: {
           x: "i",
           y: "v",
           stroke: "var(--primary)",
-          strokeWidth: 2,
+          strokeWidth: 1.5,
         }),
         ...(last === undefined
           ? []
@@ -490,8 +490,8 @@ export function StackedColumns(props: { series: UsageSeries; height?: number; la
             stroke: "var(--card)",
             strokeWidth: (chartWidth * (1 - BAND_PADDING)) / Math.max(1, n) >= 4 ? 1 : 0,
             maxThickness: 24,
-            // The theme's small radius on each column's top, not between segments.
-            radius: { end: 3, stack: "outer" },
+            // Barely rounded on each column's top, not between segments.
+            radius: { end: 1, stack: "outer" },
           }),
           ruleY([0], { stroke: "currentColor", strokeOpacity: 0.35 }),
         ],
@@ -507,7 +507,7 @@ export function StackedColumns(props: { series: UsageSeries; height?: number; la
           y: {
             scale: scaleLinear,
             nice: 4,
-            grid: { stroke: "currentColor", strokeOpacity: 0.12 },
+            grid: { stroke: "currentColor", strokeOpacity: 0.22, strokeDasharray: "3 3" },
             axis: {
               line: false,
               ticks: { count: 4, size: 0, format: (v: number) => text.axis(v) },
@@ -645,7 +645,7 @@ export function DayBars(props: {
               x: "t",
               y: "value",
               fill: (day) =>
-                hover === undefined || hover === day.i ? "var(--chart-1)" : dim("var(--chart-1)"),
+                hover === undefined || hover === day.i ? "var(--primary)" : dim("var(--primary)"),
               maxThickness: 24,
               radius: { end: 3 },
             },
@@ -743,12 +743,15 @@ export function Legend(props: {
 }) {
   const others = props.others ?? []
   return (
-    <ul className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm" aria-label={props.label}>
+    <ul
+      className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted-foreground"
+      aria-label={props.label}
+    >
       {props.keys.map((key) =>
         key === OTHER && others.length > 0 ? (
           <li key={key} className="flex items-center gap-2" title={others.join(", ")}>
             <i
-              className="size-3 shrink-0"
+              className="size-2.5 shrink-0 rounded-[2px]"
               style={{ background: seriesColor(key) }}
               aria-hidden="true"
             />
@@ -758,7 +761,7 @@ export function Legend(props: {
         ) : (
           <li key={key} className="flex items-center gap-2">
             <i
-              className="size-3 shrink-0"
+              className="size-2.5 shrink-0 rounded-[2px]"
               style={{ background: seriesColor(key) }}
               aria-hidden="true"
             />

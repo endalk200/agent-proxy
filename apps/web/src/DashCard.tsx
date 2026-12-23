@@ -12,8 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 
 /**
- * A dashboard card: a region named by its title, with a line under the title
- * and the card's tools on the right.
+ * A dashboard card: a region under a rule, named by its title, with a line
+ * under the title and the card's tools on the right.
  */
 export function DashCard(props: {
   id: string
@@ -26,9 +26,9 @@ export function DashCard(props: {
   return (
     <section aria-labelledby={props.id} className={cn("min-w-0", props.className)}>
       <Card className="h-full">
-        <CardHeader className="max-sm:grid-cols-1">
+        <CardHeader className="max-sm:grid-cols-1!">
           <CardTitle>
-            <h2 id={props.id} className="text-base font-semibold">
+            <h2 id={props.id} className="text-xl font-semibold tracking-[-0.015em]">
               {props.title}
             </h2>
           </CardTitle>

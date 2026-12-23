@@ -472,7 +472,7 @@ function LaneChart(
         },
         y: {
           scale: scaleLinear().domain([0, 100]),
-          grid: { stroke: "currentColor", strokeOpacity: 0.12 },
+          grid: { stroke: "currentColor", strokeOpacity: 0.22, strokeDasharray: "3 3" },
           axis: {
             line: false,
             ticks: { values: [0, 50, 100], size: 0, format: (left: number) => `${left}%` },

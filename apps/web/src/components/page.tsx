@@ -22,18 +22,19 @@ export function PageHeader(props: {
           props.className,
         )}
       >
-        <div className="flex max-w-3xl flex-col gap-1.5">
+        <div className="flex max-w-3xl flex-col gap-1.5 @3xl:shrink-[999]">
           <h1
             id="page-title"
             tabIndex={-1}
-            className="text-2xl font-semibold tracking-tight outline-none"
+            className="text-4xl font-semibold tracking-[-0.03em] outline-none"
           >
             {props.title}
           </h1>
           <p className="text-sm text-pretty text-muted-foreground">{props.description}</p>
         </div>
         {props.actions !== undefined && (
-          <div className="flex max-w-full min-w-0 shrink-0 flex-wrap items-center gap-2">
+          // The text gives way first; actions wrap only once it can't.
+          <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
             {props.actions}
           </div>
         )}

@@ -194,7 +194,7 @@ function RangePicker(props: { range: UsageRange }) {
         const key = RANGE_KEYS.find((candidate) => next.includes(candidate))
         if (key !== undefined && key !== "custom") pickRange(key)
       }}
-      className="bg-card"
+      className="bg-background"
     >
       {RANGE_KEYS.map((key) =>
         key === "custom" ? (
@@ -295,15 +295,18 @@ function LiveMarker(props: { list: AccountList | undefined; reachable: boolean }
           // A ring that spreads once each time a request finishes.
           <span
             key={lastRecorded.at}
-            className="absolute inset-0 animate-ping bg-success [animation-iteration-count:1] motion-reduce:hidden"
+            className="absolute inset-0 animate-ping rounded-full bg-success [animation-iteration-count:1] motion-reduce:hidden"
           />
         )}
         <span
-          className={cn("relative size-2", props.reachable ? "bg-success" : "bg-muted-foreground")}
+          className={cn(
+            "relative size-2 rounded-full",
+            props.reachable ? "bg-success" : "bg-muted-foreground",
+          )}
         />
       </span>
       {props.reachable ? "Live" : "Offline"}
-      <span className="font-normal text-muted-foreground tabular-nums">· {sub}</span>
+      <span className="text-xs font-normal text-muted-foreground tabular-nums">· {sub}</span>
     </span>
   )
 }
@@ -312,10 +315,10 @@ function LiveMarker(props: { list: AccountList | undefined; reachable: boolean }
 
 /** Token kinds, cheapest per token to dearest: on the dark surface, dearer kinds stand out more. */
 export const TOKEN_KINDS = [
-  { key: "uncached", name: "Uncached input", color: "oklch(0.52 0 0)" },
-  { key: "cacheRead", name: "Cache read", color: "oklch(0.4 0 0)" },
-  { key: "cacheWrite", name: "Cache write", color: "oklch(0.66 0 0)" },
-  { key: "output", name: "Output", color: "oklch(0.9 0 0)" },
+  { key: "uncached", name: "Uncached input", color: "#5f7fa3" },
+  { key: "cacheRead", name: "Cache read", color: "#3b4a5a" },
+  { key: "cacheWrite", name: "Cache write", color: "#9dbde3" },
+  { key: "output", name: "Output", color: "#ededdb" },
 ] as const
 
 interface Kpi {
@@ -338,7 +341,7 @@ export function UnpricedFlag(props: { models: ReadonlyArray<string> }) {
     <Tip
       label={`${props.models.join(", ")} ${n === 1 ? "has" : "have"} no known list price, so ${n === 1 ? "its" : "their"} tokens are left out of this total.`}
     >
-      <Badge variant="destructive" className="cursor-help" tabIndex={0}>
+      <Badge className="cursor-help bg-warning/15 text-warning" tabIndex={0}>
         <TriangleAlert />
         {n} model{n === 1 ? "" : "s"} unpriced
       </Badge>
@@ -444,19 +447,19 @@ const kpisOf = (summary: UsageSummary): ReadonlyArray<Kpi> => {
   ]
 }
 
-const KPI_GRID = "grid gap-6 sm:grid-cols-2 xl:grid-cols-4"
+const KPI_GRID = "grid gap-x-10 border-border sm:grid-cols-2 xl:grid-cols-4 xl:border-t"
 
 function KpiRow(props: { answer: UsageAnswer<UsageSummary>; range: UsageRange }) {
   const summary = props.answer.data
   if (summary === undefined) {
     return props.answer.error === undefined ? (
-      <div className={KPI_GRID}>
+      <div className={cn(KPI_GRID, "gap-y-6 pt-7")}>
         {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-56 rounded-xl ring-1 ring-border" />
+          <Skeleton key={i} className="h-56" />
         ))}
       </div>
     ) : (
-      <Card role="alert" className="px-6 text-muted-foreground">
+      <Card role="alert" className="text-muted-foreground">
         Usage isn't available. {props.answer.error}
       </Card>
     )
@@ -467,10 +470,10 @@ function KpiRow(props: { answer: UsageAnswer<UsageSummary>; range: UsageRange })
     <div className={KPI_GRID}>
       {kpisOf(summary).map((kpi) => (
         <section key={kpi.id} aria-label={kpi.label} className="min-w-0">
-          <Card className="h-full gap-0">
+          <Card className="h-full gap-0 xl:border-t-0">
             <CardContent className="flex h-full flex-col gap-3">
               <h2 className="text-sm font-medium text-muted-foreground">{kpi.label}</h2>
-              <div className="text-3xl leading-none font-semibold tracking-tight tabular-nums">
+              <div className="text-4xl leading-none font-semibold tracking-[-0.03em]">
                 {kpi.value}
               </div>
               <div className="min-h-5 text-sm">{kpi.sub}</div>
@@ -634,10 +637,9 @@ const bucketWords = (ms: number) =>
 
 /** A numeric column's cells: right-aligned, figures that line up. */
 const NUM = "text-right tabular-nums"
-/** Roomy rows, the outer cells flush with the card's padding. */
+/** Roomy rows, the outer cells flush with the card's edges. */
 const CELL = "h-12 px-3 first:pl-0 last:pr-0"
-const HEAD =
-  "h-10 px-3 text-xs font-medium tracking-wide text-muted-foreground uppercase first:pl-0 last:pr-0"
+const HEAD = "h-10 px-3 font-mono text-xs font-normal text-muted-foreground first:pl-0 last:pr-0"
 
 // ---------------------------------------------------------------- the grid
 
@@ -679,7 +681,7 @@ function CardGrid(props: DashboardProps & { list: AccountList; range: UsageRange
     >
       <KpiRow answer={summary} range={range} />
       <TrendCard answer={series} range={range} metric={metric} setMetric={setMetric} />
-      <div className="grid gap-6 xl:grid-cols-2">
+      <div className="grid gap-x-12 gap-y-6 xl:grid-cols-2">
         <AccountsCard
           answer={byAccount}
           range={range}
@@ -712,7 +714,7 @@ function TrendCard(props: {
       title="Token trend"
       sub={`${metric === "cost" ? "Equivalent cost" : "Tokens"} per ${series === undefined ? "bucket" : bucketWords(series.bucketMs)} by model, ${rangeWords(props.range)}`}
       action={
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex flex-wrap gap-2 sm:justify-end">
           <Seg
             label="Measure token trend in"
             options={[
@@ -807,7 +809,7 @@ function TrendTable(props: { series: UsageSeries }) {
               When
             </TableHead>
             {series.keys.map((model) => (
-              <TableHead key={model} scope="col" className={cn(HEAD, NUM, "normal-case")}>
+              <TableHead key={model} scope="col" className={cn(HEAD, NUM)}>
                 {model}
               </TableHead>
             ))}
@@ -1048,7 +1050,7 @@ function BreakdownCard(props: {
       title={kind.title}
       sub={`Share of ${measureWords[measure]}, ${rangeWords(props.range)}`}
       action={
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex flex-wrap gap-2 sm:justify-end">
           <Seg
             label={`Measure ${kind.title.toLowerCase()} in`}
             options={MEASURES}
@@ -1163,7 +1165,7 @@ function BreakdownChart(props: {
                   onPointerEnter={() => setActive(slice.key)}
                 >
                   <i
-                    className="size-2.5 shrink-0"
+                    className="size-2.5 shrink-0 rounded-[2px]"
                     style={{ background: slice.color }}
                     aria-hidden="true"
                   />
@@ -1177,7 +1179,7 @@ function BreakdownChart(props: {
                       text(slice.value)
                     )}
                   </span>
-                  <span className="w-12 text-right text-muted-foreground tabular-nums">
+                  <span className="w-12 text-right font-mono text-xs text-muted-foreground">
                     {pct(slice.share, 0)}
                   </span>
                 </li>
@@ -1244,7 +1246,7 @@ function BreakdownTable(props: {
                 <TableHead scope="row" className={cn(CELL, "max-w-56")}>
                   <span className="flex min-w-0 items-center gap-2.5">
                     <i
-                      className="size-2.5 shrink-0"
+                      className="size-2.5 shrink-0 rounded-[2px]"
                       style={{ background: kind.color(row) }}
                       aria-hidden="true"
                     />

@@ -695,6 +695,9 @@ describe("the limit windows", () => {
 
 const live = () => textOf(screen.getByText(/^(Live|Offline)$/))
 
+/** The glints running through the art behind the page. */
+const glints = () => document.querySelectorAll(".route-art-glint")
+
 describe("live updates", () => {
   it("refetch the KPIs within about a second of a request finishing, once for a burst, and the charts later", async () => {
     const daemon = withUsage()
@@ -733,6 +736,27 @@ describe("live updates", () => {
       moved = !(await kpi("Requests")).startsWith("Requests 4 ")
     }
     expect(moved).toBe(true)
+  })
+
+  it("run one glint through the art behind the page for a burst of requests, and another once it ends", async () => {
+    const daemon = withUsage()
+    show(daemon)
+    await kpi("Requests")
+    expect(glints()).toHaveLength(0)
+
+    daemon.record(usageRow({ at: NOW }))
+    await waitFor(() => expect(glints()).toHaveLength(1))
+    const [first] = glints()
+    if (first === undefined) throw new Error("No glint")
+    daemon.record(usageRow({ at: NOW + 1 }))
+    daemon.record(usageRow({ at: NOW + 2 }))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect([...glints()]).toEqual([first])
+
+    fireEvent.animationEnd(first)
+    expect(glints()).toHaveLength(0)
+    daemon.record(usageRow({ at: NOW + 3 }))
+    await waitFor(() => expect(glints()).toHaveLength(1))
   })
 
   it("refetch the charts and breakdowns too, at their own pace", async () => {
