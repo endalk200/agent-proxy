@@ -109,6 +109,32 @@ test("opens on the usage dashboard at /, with the range in the address", async (
   await expect(page).toHaveURL(/\/\?range=lifetime$/)
 })
 
+test("keeps the art's hub clear of the page title on a tablet, and the page as wide as its window", async ({
+  page,
+}) => {
+  await seedThree()
+  await page.setViewportSize({ width: 768, height: 1024 })
+  for (const path of ["/", "/accounts"]) {
+    // oxlint-disable-next-line no-await-in-loop -- one page, opened twice
+    await open(page, path)
+    // oxlint-disable-next-line no-await-in-loop -- as above
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible()
+    // The heading's box is as wide as its column, so measure its text.
+    // oxlint-disable-next-line no-await-in-loop -- as above
+    const [titleEnd, hubStart, overflow] = await page.evaluate<[number, number, number]>(`(() => {
+      const text = document.createRange()
+      text.selectNodeContents(document.querySelector("#page-title"))
+      return [
+        text.getBoundingClientRect().right,
+        document.querySelector(".route-art-hub").getBoundingClientRect().left,
+        document.documentElement.scrollWidth - innerWidth,
+      ]
+    })()`)
+    expect(hubStart).toBeGreaterThan(titleEnd)
+    expect(overflow).toBe(0)
+  }
+})
+
 test("moves to Accounts from the sidebar, and a reload there stays on Accounts", async ({
   page,
 }) => {

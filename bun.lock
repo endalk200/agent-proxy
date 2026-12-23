@@ -37,8 +37,8 @@
       "version": "0.0.0",
       "dependencies": {
         "@base-ui/react": "catalog:",
-        "@fontsource-variable/oxanium": "catalog:",
-        "@fontsource-variable/source-code-pro": "catalog:",
+        "@fontsource-variable/ibm-plex-sans": "catalog:",
+        "@fontsource-variable/jetbrains-mono": "catalog:",
         "@tanstack/charts": "catalog:",
         "class-variance-authority": "catalog:",
         "clsx": "catalog:",
@@ -103,8 +103,8 @@
     "@effect/platform-bun": "4.1.4",
     "@effect/platform-node": "4.1.4",
     "@effect/vitest": "4.1.4",
-    "@fontsource-variable/oxanium": "5.3.0",
-    "@fontsource-variable/source-code-pro": "5.3.1",
+    "@fontsource-variable/ibm-plex-sans": "5.3.1",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
     "@playwright/test": "1.65.1",
     "@tailwindcss/vite": "4.3.5",
     "@tanstack/charts": "1.5.0",
@@ -243,9 +243,9 @@
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.12", "", {}, "sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww=="],
 
-    "@fontsource-variable/oxanium": ["@fontsource-variable/oxanium@5.3.0", "", {}, "sha512-oVOH5mHRMDLQsxG6h2XAOCxyD+uQL2w5zAjy1FgnAlqt183JDVGPxy9FWK7dDnhEO8huXfP6V2C3QJUj1Ac/Sw=="],
+    "@fontsource-variable/ibm-plex-sans": ["@fontsource-variable/ibm-plex-sans@5.3.1", "", {}, "sha512-q1+RXYULMId4Bi579nef8g5v1frmpfniMguOQrVzENha/xDrXlwP2WNl6hkZuNm0lLfHKHIaxVpZX85TKnaoyw=="],
 
-    "@fontsource-variable/source-code-pro": ["@fontsource-variable/source-code-pro@5.3.1", "", {}, "sha512-N0nZDizh8CQ19+AHHA8Ssb1i/aQf4N2lpRl3qZVH4/9f1yNgWzTkBFpc26v+QQr2hm4By4aiv597BCoEg2SDQg=="],
+    "@fontsource-variable/jetbrains-mono": ["@fontsource-variable/jetbrains-mono@5.3.1", "", {}, "sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg=="],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 

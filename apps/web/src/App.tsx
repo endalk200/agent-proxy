@@ -20,6 +20,7 @@ import { accountsOf, hostOf, labelsText, place, priorityCount } from "./model.ts
 import { NoticeProvider } from "./Notices.tsx"
 import { RemoveAccountDialog } from "./RemoveAccount.tsx"
 import { usePage } from "./route.ts"
+import { RouteArt } from "./RouteArt.tsx"
 import { pageNames, Sidebar } from "./Sidebar.tsx"
 import { type SignInRequest, SignInDialog } from "./SignIn.tsx"
 import { Spinner } from "./ui.tsx"
@@ -170,8 +171,9 @@ function Dashboard(props: DashboardProps) {
               />
               <span className="truncate text-sm font-medium">{title}</span>
             </header>
+            <RouteArt />
 
-            <div className="mx-auto flex w-full max-w-[110rem] flex-col gap-8 px-6 py-8 lg:px-10 lg:py-10">
+            <div className="relative mx-auto flex w-full max-w-[110rem] flex-col gap-8 px-6 py-8 lg:px-10 lg:py-10">
               {failure !== undefined && (
                 <output className="block">
                   <Alert role={undefined} className="border-danger/50 bg-danger/10">

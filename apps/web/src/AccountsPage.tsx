@@ -217,8 +217,8 @@ export function StatusBadge(props: { status: AccountStatus; className?: string }
     <Badge
       variant="outline"
       className={cn(
-        "h-auto min-h-6 max-w-full gap-1.5 rounded-md px-2 font-medium whitespace-normal",
         tone.badge,
+        "h-auto min-h-6 max-w-full gap-1.5 rounded-none border-0 bg-transparent px-0 text-sm font-medium whitespace-normal",
         props.className,
       )}
     >
@@ -408,15 +408,16 @@ function PoolSection(props: {
       ? drag.drop
       : undefined
   const headingId = `pool-${provider}`
-  const head = "h-11 px-4 text-xs font-medium text-muted-foreground @max-[40rem]/pool:px-2.5"
+  const head =
+    "h-11 px-4 font-mono text-xs font-normal text-muted-foreground @max-[40rem]/pool:px-2.5"
   return (
     // The pool's name and where its new sessions go head the section, above
-    // the table rather than inside its box, so the table opens on its columns.
+    // the table's rule, so the table opens on its columns.
     <section aria-labelledby={headingId} className="@container/pool flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5 px-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5">
         <div className="flex items-center gap-2.5">
           <ProviderMark provider={provider} size={18} />
-          <h2 id={headingId} className="text-base font-semibold">
+          <h2 id={headingId} className="text-xl font-semibold tracking-[-0.015em]">
             {name}
           </h2>
           <span className="inline-grid h-5 min-w-5 place-items-center rounded-sm border border-border bg-muted px-1.5 text-xs font-medium tabular-nums text-muted-foreground">
@@ -437,7 +438,7 @@ function PoolSection(props: {
         <BlockedCallout state={state} provider={provider} now={props.now} />
       )}
 
-      <Card className="gap-0 py-0 shadow-sm">
+      <Card className="gap-0 py-0">
         <Table
           className={cn(
             "table-fixed",
@@ -445,7 +446,7 @@ function PoolSection(props: {
           )}
           aria-label={`${name} accounts`}
         >
-          <TableHeader className="bg-muted/40">
+          <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead
                 scope="col"
@@ -461,7 +462,12 @@ function PoolSection(props: {
                 Status
               </TableHead>
               {props.columns.map((column) => (
-                <TableHead key={column.id} scope="col" className={cn(head, WIDE)}>
+                <TableHead
+                  key={column.id}
+                  scope="col"
+                  // Wraps where a pool has many windows, rather than running into the next.
+                  className={cn(head, WIDE, "leading-tight whitespace-normal")}
+                >
                   {column.label}
                 </TableHead>
               ))}
@@ -1037,8 +1043,8 @@ function Step(props: { n: number; current?: boolean; title: string; children: Re
 function FirstRun(props: { address: string; client: DaemonClient; controls: AccountControls }) {
   const { address, client, controls } = props
   return (
-    <Card className="mx-auto w-full max-w-3xl shadow-sm">
-      <CardContent className="px-8 py-2">
+    <Card className="w-full max-w-3xl">
+      <CardContent>
         <ol className="flex flex-col gap-8" aria-label="Get started">
           <Step n={1} current title="Add an account">
             <p className="text-sm text-muted-foreground">

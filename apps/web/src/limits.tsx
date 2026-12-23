@@ -111,7 +111,7 @@ export function Meter(props: { usedPct: number; size?: "sm" | "lg"; className?: 
     <span
       className={cn(
         "block w-full overflow-hidden rounded-full bg-foreground/10",
-        props.size === "lg" ? "h-2" : "h-1.5",
+        props.size === "lg" ? "h-1.5" : "h-1",
         // Nothing left draws no fill, so the track itself turns red.
         tone === "out" && "bg-danger/35",
         props.className,

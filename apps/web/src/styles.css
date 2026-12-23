@@ -1,12 +1,14 @@
-/* The dashboard's look: tweakcn's "Doom 64" theme, dark only. Red primary,
-   green secondary, blue accent, small rounded corners, Oxanium for text and Source
-   Code Pro for code. Fonts ship in the build, so the page needs no network. */
+/* The dashboard's look, dark only: one warm near-black surface with cream text,
+   sections divided by thin rules rather than boxed in cards, IBM Plex Sans for
+   text and JetBrains Mono for metadata (column heads, chart axes). Soft
+   blue marks what is selected or can be pressed; green, amber and red are kept
+   for status. Fonts ship in the build, so the page needs no network. */
 
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/oxanium";
-@import "@fontsource-variable/source-code-pro";
+@import "@fontsource-variable/ibm-plex-sans";
+@import "@fontsource-variable/jetbrains-mono";
 
 /* There is no light theme: <html class="dark"> is fixed, so every `dark:` style applies. */
 @custom-variant dark (&:is(.dark *));
@@ -14,43 +16,48 @@
 :root {
   color-scheme: dark;
 
-  --background: oklch(0.2178 0 0);
-  --foreground: oklch(0.9067 0 0);
-  --card: oklch(0.285 0 0);
-  --card-foreground: oklch(0.9067 0 0);
-  --popover: oklch(0.285 0 0);
-  --popover-foreground: oklch(0.9067 0 0);
-  --primary: oklch(0.6083 0.209 27.0276);
-  --primary-foreground: oklch(1 0 0);
-  --secondary: oklch(0.6423 0.1467 133.0145);
-  --secondary-foreground: oklch(0 0 0);
-  --muted: oklch(0.2645 0 0);
-  --muted-foreground: oklch(0.7058 0 0);
-  --accent: oklch(0.7482 0.1235 244.7492);
-  --accent-foreground: oklch(0 0 0);
-  --destructive: oklch(0.7839 0.1719 68.0943);
-  --destructive-foreground: oklch(0 0 0);
-  --border: oklch(0.4091 0 0);
-  --input: oklch(0.4091 0 0);
-  --ring: oklch(0.6083 0.209 27.0276);
-  --chart-1: oklch(0.6083 0.209 27.0276);
-  --chart-2: oklch(0.6423 0.1467 133.0145);
-  --chart-3: oklch(0.7482 0.1235 244.7492);
-  --chart-4: oklch(0.7839 0.1719 68.0943);
-  --chart-5: oklch(0.6471 0.0334 40.7963);
-  --sidebar: oklch(0.1913 0 0);
-  --sidebar-foreground: oklch(0.9067 0 0);
-  --sidebar-primary: oklch(0.6083 0.209 27.0276);
-  --sidebar-primary-foreground: oklch(1 0 0);
-  --sidebar-accent: oklch(0.7482 0.1235 244.7492);
-  --sidebar-accent-foreground: oklch(0 0 0);
-  --sidebar-border: oklch(0.4091 0 0);
-  --sidebar-ring: oklch(0.6083 0.209 27.0276);
+  --background: #10100d;
+  --foreground: #ededdb;
+  --card: #10100d;
+  --card-foreground: #ededdb;
+  --popover: #181814;
+  --popover-foreground: #ededdb;
+  --primary: #9dbde3;
+  --primary-foreground: #10131a;
+  --secondary: #262622;
+  --secondary-foreground: #ededdb;
+  --muted: #1c1c18;
+  --muted-foreground: #a3a499;
+  --accent: #9dbde3;
+  --accent-foreground: #10131a;
+  --destructive: #e5786a;
+  --destructive-foreground: #1a0d0a;
+  --border: #2c2c28;
+  --input: #3a3a34;
+  --ring: #9dbde3;
+  --chart-1: #dd8a57;
+  --chart-2: #86c78f;
+  --chart-3: #7db4e6;
+  --chart-4: #d480ad;
+  --chart-5: #e8bf5a;
+  --sidebar: #10100d;
+  --sidebar-foreground: #ededdb;
+  --sidebar-primary: #9dbde3;
+  --sidebar-primary-foreground: #10131a;
+  --sidebar-accent: var(--selected);
+  --sidebar-accent-foreground: var(--selected-foreground);
+  --sidebar-border: #2c2c28;
+  --sidebar-ring: #9dbde3;
 
-  --font-sans: "Oxanium Variable", "Oxanium", ui-sans-serif, system-ui, sans-serif;
+  /* What is picked among a few (a page, a range, a chart's measure): a slate
+     tint with blue ink, quieter than a filled button. */
+  --selected: #262b30;
+  --selected-foreground: #b9d0ec;
+
+  --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
-  --font-mono: "Source Code Pro Variable", "Source Code Pro", ui-monospace, monospace;
-  --radius: 0.375rem;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+  --radius: 0.25rem;
 
   --shadow-2xs: 0px 2px 5px 0px hsl(0 0% 0% / 0.3);
   --shadow-xs: 0px 2px 5px 0px hsl(0 0% 0% / 0.3);
@@ -66,22 +73,19 @@
      for it on wide screens. */
   --sheet-w: clamp(32rem, 40vw, 44rem);
 
-  /* What a limit window's meter says about the share left: green with room,
-     amber at half, red near the end. Red is also the primary colour; the
-     meters are small enough that the two never read as one. Danger is a
-     lighter step of the primary red, so small red text such as "Used up"
-     or "Needs sign-in" stays readable (4.5:1) on cards and tinted badges. */
-  --success: var(--secondary);
-  --warning: var(--chart-4);
-  --danger: oklch(0.7 0.19 25);
+  /* Status: green with room or working, amber at half or waiting, red near the
+     end or broken. Each reads as small text on the surface (4.5:1). */
+  --success: #8bcf98;
+  --warning: #e4be61;
+  --danger: var(--destructive);
 
-  /* Model series past the theme's five chart colours: three hues the theme
-     leaves free (violet, teal, pink), at its lightness, so each model keeps
-     a colour of its own; and a grey for "Other". */
-  --chart-6: oklch(0.7 0.15 300);
-  --chart-7: oklch(0.74 0.11 185);
-  --chart-8: oklch(0.74 0.14 350);
-  --chart-other: oklch(0.55 0 0);
+  /* Series past the first five. In slot order (charts.tsx) neighbours stay
+     apart for colour-blind readers, as the dataviz validator measures it; the
+     grey is for "Other". */
+  --chart-6: #9d86dd;
+  --chart-7: #48b5a8;
+  --chart-8: #d9665a;
+  --chart-other: #6f7068;
 }
 
 @theme inline {
@@ -121,6 +125,8 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-selected: var(--selected);
+  --color-selected-foreground: var(--selected-foreground);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
@@ -186,6 +192,71 @@
     70% {
       scale: 1.35;
     }
+  }
+}
+
+/* The art behind a page's head (RouteArt.tsx), under everything on the page.
+   Where the browser can tie animation to scrolling, it stays under the top bar
+   while its strands gather into the bar's rule over the first 320px. */
+.route-art {
+  position: absolute;
+  inset: 3.5rem 0 auto;
+  height: 300px;
+  overflow: hidden;
+  pointer-events: none;
+  container-type: inline-size;
+  mask-image: linear-gradient(to right, transparent calc(100% - 1150px), black calc(100% - 350px));
+}
+/* Held to the right edge, until the page is too narrow (a tablet, or the account
+   sheet open) for the hub to clear the title: then it slides out to the right. */
+.route-art-canvas {
+  position: absolute;
+  top: 0;
+  right: min(0px, 100cqw - 700px);
+  max-width: none;
+}
+.route-art-hub {
+  opacity: 0.85;
+}
+.route-art-glint {
+  stroke-width: 1.5;
+  stroke-dasharray: 0.07 1.07;
+  stroke-dashoffset: 0.07;
+  animation: route-art-glint 1.8s cubic-bezier(0.45, 0, 0.4, 1) both;
+}
+@keyframes route-art-glint {
+  to {
+    stroke-dashoffset: -1;
+  }
+}
+@supports (animation-timeline: scroll()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .route-art {
+      position: sticky;
+      inset: 3.5rem 0 auto;
+      margin-bottom: -300px;
+      flex-shrink: 0;
+    }
+    .route-art-strands,
+    .route-art-hub {
+      animation: route-art-gather linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0 320px;
+    }
+    .route-art-hub {
+      animation-name: route-art-hub;
+    }
+  }
+}
+@keyframes route-art-gather {
+  to {
+    transform: scaleY(0);
+  }
+}
+@keyframes route-art-hub {
+  to {
+    transform: translateY(-46px);
+    opacity: 0;
   }
 }
 
