@@ -82,7 +82,7 @@ const drag = async (
 
 test("reorders, toggles, renames and removes accounts, and the sheet follows", async ({ page }) => {
   await page.goto(accountsPage())
-  const claude = page.getByRole("region", { name: "Claude" })
+  const claude = page.getByRole("region", { name: "Claude", exact: true })
   const table = claude.getByRole("table", { name: "Claude accounts" })
   await expect(claude.getByText("New sessions go to Work")).toBeVisible()
 

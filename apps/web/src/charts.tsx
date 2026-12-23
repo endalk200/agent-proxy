@@ -231,7 +231,7 @@ function TipRow(props: { color: string; value: string; name: string }) {
 }
 
 /** The chart's text and guides: muted ink, a faint grid, in the page's font. */
-const CHART_INK = "text-muted-foreground [&_text]:font-sans"
+export const CHART_INK = "text-muted-foreground [&_text]:font-sans"
 
 // ------------------------------------------------------------------ sparkline
 

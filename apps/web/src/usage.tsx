@@ -39,8 +39,8 @@ export const DEFAULT_THROTTLE: UsageThrottle = { kpis: 1000, charts: 15_000 }
 /** The viewer's IANA time zone, which every usage route is asked in. */
 export const viewerTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
 
-/** What a page needs to know that usage moved: a request finished, or the stream opened again. */
-type Change = { readonly type: "recorded" } | { readonly type: "reopened" }
+/** What a page needs to know moved: a request finished, limits changed, or the stream opened again. */
+type Change = { readonly type: "recorded" | "limits" | "reopened" }
 
 export interface Usage {
   readonly client: DaemonClient
@@ -128,6 +128,7 @@ export function useUsageFeed(
           return
         case "limits-changed":
           applyLimits(event.limits)
+          for (const listener of listeners.current) listener({ type: "limits" })
           return
         case "usage-recorded":
           setLastRecorded(event.usage)
@@ -213,14 +214,15 @@ export interface UsageAnswer<A> {
 }
 
 /**
- * Loads `load()`, and loads it again when `key` changes, when a request
- * finishes (at most once per `throttleMs`), and when the event stream opens
- * again.
+ * Loads `load()`, and loads it again when `key` changes, when what it is
+ * `about` moves (at most once per `throttleMs`): a request finishing, or an
+ * account's limits; and when the event stream opens again.
  */
 export function useUsageQuery<A>(
   key: string,
   load: (client: DaemonClient, tz: string) => Promise<A>,
   throttleMs: number,
+  about: "recorded" | "limits" = "recorded",
 ): UsageAnswer<A> {
   const { client, tz, subscribe } = useUsage()
   const [state, setState] = useState<{
@@ -274,7 +276,8 @@ export function useUsageQuery<A>(
 
   useEffect(() => {
     let pending: ReturnType<typeof setTimeout> | undefined
-    const stop = subscribe(() => {
+    const stop = subscribe((change) => {
+      if (change.type !== about && change.type !== "reopened") return
       if (pending !== undefined) return
       const wait = Math.max(0, lastRun.current + throttleMs - performance.now())
       pending = setTimeout(() => {
@@ -286,7 +289,7 @@ export function useUsageQuery<A>(
       stop()
       clearTimeout(pending)
     }
-  }, [subscribe, run, throttleMs])
+  }, [subscribe, run, throttleMs, about])
 
   return {
     data: state.data,

@@ -37,7 +37,7 @@ test("an account disabled from the CLI shows on the open page within a second", 
   page,
 }) => {
   await page.goto(accountsPage())
-  const claude = page.getByRole("region", { name: "Claude" })
+  const claude = page.getByRole("region", { name: "Claude", exact: true })
   await expect(claude.getByText("New sessions go to Work")).toBeVisible()
 
   await daemon.agentProxy(["accounts", "disable", "Work"])
@@ -59,7 +59,7 @@ test("an account disabled from the CLI shows on the open page within a second", 
 test("follows the daemon through a restart", async ({ page }) => {
   await daemon.keepPort()
   await page.goto(accountsPage())
-  const claude = page.getByRole("region", { name: "Claude" })
+  const claude = page.getByRole("region", { name: "Claude", exact: true })
   await expect(claude.getByText("New sessions go to Work")).toBeVisible()
 
   await daemon.agentProxy(["daemon", "stop"])

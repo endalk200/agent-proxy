@@ -2,17 +2,16 @@ import { cn } from "@/lib/utils"
 
 import type { Account, AccountLimits, LimitWindow } from "./daemon-api.ts"
 import { age, money, timeText, until, weekdayText } from "./format.ts"
+import { runwayText, STALE_MS, windowRunway } from "./runway.ts"
 import { Tip } from "./ui.tsx"
 
 /**
  * Limit windows as the pages draw them: a thin meter of the share left,
  * green above 50% left, amber from 50%, red below 20% and "Used up" at none
- * left, with when the window resets. Numbers older than an hour dim, and say when
+ * left, with when the window resets and whether it lasts until then at its
+ * burn rate. Numbers older than an hour dim, and say when
  * they are from on hover or focus.
  */
-
-/** Numbers older than this are stale. */
-export const STALE_MS = 60 * 60_000
 
 /** An old snapshot can't tell us which windows or grants are still available. */
 export const visibleLimits = (
@@ -131,7 +130,45 @@ export function Meter(props: { usedPct: number; size?: "sm" | "lg"; className?: 
   )
 }
 
-/** One limit window in a cell: percent left, reset right, a bar under both; "—" when there is none. */
+/**
+ * Whether the window lasts until it resets at its burn rate: amber when it
+ * runs out first, which one account of several may well do; nothing when
+ * there is nothing to say.
+ */
+function RunwayLine(props: { window: LimitWindow; now: number; className?: string }) {
+  const runway = windowRunway(props.window, props.now)
+  if (runway === undefined) return null
+  const short = runway.kind === "runs-out"
+  const [text, rest] = runwayText(runway, props.now)
+  return (
+    <span
+      className={cn(
+        "flex animate-in items-baseline gap-1.5 text-xs text-pretty tabular-nums duration-500 fade-in slide-in-from-top-1",
+        short ? "text-warning" : "text-muted-foreground",
+        props.className,
+      )}
+      data-runway={runway.kind}
+    >
+      <span
+        className={cn(
+          "size-1.5 shrink-0 -translate-y-px rounded-full transition-colors",
+          short ? "bg-warning" : "bg-success",
+        )}
+        aria-hidden="true"
+      />
+      <span>
+        {text}
+        {/* A narrow cell leaves this out: it says when the window resets just above. */}
+        {rest !== "" && <span className="@max-[11rem]/limit:hidden">{rest}</span>}
+      </span>
+    </span>
+  )
+}
+
+/**
+ * One limit window in a cell: percent left, reset right, a bar under both,
+ * then whether it lasts; "—" when there is none.
+ */
 export function LimitCell(props: { window: LimitWindow | undefined; now: number }) {
   const { window, now } = props
   if (window === undefined) return <span className="text-muted-foreground/60">—</span>
@@ -140,7 +177,7 @@ export function LimitCell(props: { window: LimitWindow | undefined; now: number 
   const body = (
     <span
       className={cn(
-        "flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1.5 transition-opacity outline-none",
+        "@container/limit flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1.5 transition-opacity outline-none",
         stale && "cursor-help opacity-45 hover:opacity-80 focus-visible:opacity-80",
       )}
       data-tone={tone}
@@ -167,6 +204,7 @@ export function LimitCell(props: { window: LimitWindow | undefined; now: number 
       )}
       <span className="text-xs text-muted-foreground tabular-nums">{resetText(window, now)}</span>
       <Meter usedPct={window.usedPct} className="mt-0.5 basis-full" />
+      <RunwayLine window={window} now={now} className="basis-full" />
     </span>
   )
   return stale ? <Tip label={asOfText(window.asOf, now)}>{body}</Tip> : body
@@ -228,6 +266,7 @@ export function LimitList(props: {
                 : `Resets in ${until(window.resetsAt, now)} · ${resetClock(window.resetsAt, now)}`}
               {stale && <span> · {asOfText(window.asOf, now)}</span>}
             </div>
+            <RunwayLine window={window} now={now} />
           </li>
         )
       })}

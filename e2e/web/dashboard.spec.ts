@@ -58,7 +58,7 @@ test("shows each pool's accounts with plan, status, priority, limit windows and 
   await seedThree()
   await open(page)
 
-  const claude = page.getByRole("region", { name: "Claude" })
+  const claude = page.getByRole("region", { name: "Claude", exact: true })
   await expect(claude.getByText("New sessions go to Work")).toBeVisible()
   const rows = claude.getByRole("table", { name: "Claude accounts" }).getByRole("row")
   await expect(rows).toHaveText([
