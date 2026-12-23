@@ -20,3 +20,9 @@ updates:
       effect:
         patterns: ["effect", "@effect/*"]
         exclude-patterns: ["@effect/tsgo"]
+      # Everything else shares one PR: separate PRs conflict over bun.lock. A
+      # package joins the first group it matches, so this one stays last. Major
+      # updates still get their own PR.
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
