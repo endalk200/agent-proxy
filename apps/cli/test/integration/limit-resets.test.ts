@@ -37,6 +37,7 @@ const eventually = <A>(read: Effect.Effect<A>, check: (value: A) => boolean) =>
 
 type Limits = ReadonlyArray<{
   readonly accountId: string
+  readonly asOf: number | null
   readonly windows: ReadonlyArray<unknown>
   readonly limitResets: ReadonlyArray<Record<string, unknown>>
   readonly canBuyReset: boolean
@@ -182,7 +183,11 @@ layer(services)("limit resets", (it) => {
         })
         const limits = yield* eventually(
           home.limits,
-          (all: Limits) => resetsOf(all, "plus").length === 2 && resetsOf(all, "pro").length === 2,
+          // Accounts are read one at a time: the one with no resets to show for it too.
+          (all: Limits) =>
+            resetsOf(all, "plus").length === 2 &&
+            resetsOf(all, "pro").length === 2 &&
+            limitsOf(all, "none")?.asOf !== null,
         )
         // Soonest to expire first; a spent one is not listed.
         expect(limitsOf(limits, "plus")).toEqual(
