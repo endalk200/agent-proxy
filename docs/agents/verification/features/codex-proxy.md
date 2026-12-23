@@ -23,7 +23,7 @@ The daemon serves Codex on its listen address: with a custom Codex provider name
 
   ```toml
   model_provider = "agent-proxy"
-  
+
   [model_providers.agent-proxy]
   name = "OpenAI"
   base_url = "http://127.0.0.1:8318/backend-api/codex"
