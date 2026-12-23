@@ -282,6 +282,8 @@ export interface LimitWindow {
   readonly usedPct: number
   readonly resetsAt: number
   readonly asOf: number
+  /** How fast it is being spent, in points of `usedPct` a day; missing from a daemon older than burn rates. */
+  readonly burnPctPerDay?: number | undefined
   /** For a spend limit only: the money spent and the most allowed, in major units. */
   readonly spend?: WindowSpend | undefined
 }
@@ -325,6 +327,22 @@ export interface AccountLimits {
   readonly limitResets: ReadonlyArray<LimitReset>
   /** True when its provider offers it an instant reset to buy (Codex only). */
   readonly canBuyReset: boolean
+}
+
+/** `GET /api/limits/history`: how the weekly and per-model weekly windows moved over the last 7 days. */
+export interface LimitHistory {
+  readonly from: number
+  readonly to: number
+  readonly windows: ReadonlyArray<{
+    readonly accountId: string
+    readonly id: string
+    /** How much it holds, comparable only with the same window of its pool's other accounts. */
+    readonly capacity: number
+    /** Its burn rate as the daemon answered, for an account whose limits it no longer reads too. */
+    readonly burnPctPerDay: number
+    /** Oldest first; each reading stands until the next, and the first can be from before `from`. */
+    readonly points: ReadonlyArray<{ readonly at: number; readonly usedPct: number }>
+  }>
 }
 
 /** Why a provider refused a redeem; nothing was spent. */
@@ -416,6 +434,8 @@ export interface DaemonClient {
   readonly usageBreakdown: (query: UsageQuery, by: BreakdownBy) => Promise<UsageBreakdown>
   /** `GET /api/limits`. */
   readonly limits: () => Promise<ReadonlyArray<AccountLimits>>
+  /** `GET /api/limits/history`. */
+  readonly limitHistory: () => Promise<LimitHistory>
   /** `POST /api/limits/refresh`: reads fresh limit windows for one account, or all; answers every account's. */
   readonly refreshLimits: (
     accountId?: string,
@@ -666,6 +686,8 @@ const decodeAccountLimits = (value: unknown): AccountLimits => {
         usedPct: number(fields["usedPct"]),
         resetsAt: number(fields["resetsAt"]),
         asOf: number(fields["asOf"]),
+        burnPctPerDay:
+          fields["burnPctPerDay"] === undefined ? undefined : number(fields["burnPctPerDay"]),
         spend: fields["spend"] === undefined ? undefined : decodeWindowSpend(fields["spend"]),
       }
     }),
@@ -683,6 +705,27 @@ const decodeWindowSpend = (value: unknown): WindowSpend => {
 
 const decodeLimits = (value: unknown): ReadonlyArray<AccountLimits> =>
   array(value).map(decodeAccountLimits)
+
+const decodeLimitHistory = (value: unknown): LimitHistory => {
+  const json = object(value)
+  return {
+    from: number(json["from"]),
+    to: number(json["to"]),
+    windows: array(json["windows"]).map((window) => {
+      const fields = object(window)
+      return {
+        accountId: string(fields["accountId"]),
+        id: string(fields["id"]),
+        capacity: number(fields["capacity"]),
+        burnPctPerDay: number(fields["burnPctPerDay"]),
+        points: array(fields["points"]).map((point) => {
+          const reading = object(point)
+          return { at: number(reading["at"]), usedPct: number(reading["usedPct"]) }
+        }),
+      }
+    }),
+  }
+}
 
 const REFUSALS: ReadonlyArray<RedeemRefusal> = [
   "nothing-to-refill",
@@ -918,6 +961,7 @@ export const createDaemonClient = (
     usageBreakdown: (query, by) =>
       call(`/api/usage/breakdown?${usageParams(query, { by })}`, decodeBreakdown),
     limits: () => call("/api/limits", decodeLimits),
+    limitHistory: () => call("/api/limits/history", decodeLimitHistory),
     refreshLimits: (accountId, deferred) =>
       call("/api/limits/refresh", decodeLimits, {
         deferred,

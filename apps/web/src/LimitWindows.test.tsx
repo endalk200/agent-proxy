@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { App } from "./App.tsx"
@@ -149,6 +149,74 @@ describe("the Accounts tables", () => {
     ])
     // A spacer stands in for the Fable weekly column, so both tables' columns line up.
     expect(within(codex).getAllByRole("row")[0]?.children).toHaveLength(8)
+  })
+
+  it("say whether each window lasts until it resets, as fast as it is being spent", async () => {
+    const daemon = accounts()
+    daemon.limits = []
+    daemon.limits.push({
+      accountId: "a2",
+      asOf: NOW,
+      windows: [
+        {
+          id: "five-hour",
+          label: "5-hour",
+          usedPct: 40,
+          resetsAt: NOW + 4 * HOUR,
+          asOf: NOW,
+          burnPctPerDay: 720,
+        },
+        {
+          id: "weekly",
+          label: "Weekly",
+          usedPct: 50,
+          resetsAt: NOW + 48 * HOUR,
+          asOf: NOW,
+          burnPctPerDay: 10.5,
+        },
+        {
+          id: "weekly:Fable",
+          label: "Fable weekly",
+          usedPct: 90,
+          resetsAt: NOW + 48 * HOUR,
+          asOf: NOW - 2 * HOUR,
+          burnPctPerDay: 80,
+        },
+      ],
+    })
+    show(daemon)
+    const home = rowsOf(await table("Claude accounts"))[1]
+    expect(home).toMatchObject({
+      "5-hour": "60% left resets in 4h 0m Runs out 5:00 PM , 2h 0m before reset",
+      Weekly: "50% left resets in 2d 0h ~29% left at reset",
+      // Read two hours ago: too old to look ahead from.
+      "Fable weekly": "10% left resets in 2d 0h",
+    })
+
+    // A burn that slows shows at once.
+    act(() =>
+      daemon.setLimits("a2", [
+        {
+          id: "five-hour",
+          label: "5-hour",
+          usedPct: 40,
+          resetsAt: NOW + 4 * HOUR,
+          burnPctPerDay: 240,
+        },
+      ]),
+    )
+    expect(rowsOf(await table("Claude accounts"))[1]).toMatchObject({
+      "5-hour": "60% left resets in 4h 0m ~20% left at reset",
+    })
+
+    fireEvent.click(screen.getByRole("button", { name: /^Home/ }))
+    const windows = within(await screen.findByRole("dialog", { name: "Home" })).getByRole(
+      "region",
+      {
+        name: "Limit windows",
+      },
+    )
+    expect(textOf(windows)).toContain("~20% left at reset")
   })
 
   it("refreshes every account's limit windows from the page, and one account's from its row menu", async () => {

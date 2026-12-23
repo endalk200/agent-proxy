@@ -1,6 +1,7 @@
 import type {
   AccountLimits,
   ClientName,
+  LimitHistory,
   LimitReset,
   LimitWindow,
   OpenEventStream,
@@ -249,6 +250,11 @@ export interface FakeDaemon {
   prices: Record<string, FakePrice>
   /** Each account's last known limit windows and limit resets; setting it streams nothing. */
   limits: Array<FakeLimits>
+  /**
+   * How each account's weekly windows moved, as `GET /api/limits/history`
+   * reports it; undefined for a daemon from before limit history.
+   */
+  history: LimitHistory["windows"] | undefined
   /** What each account's provider usage endpoint reports when read; an account left out fails its read. */
   providerLimits: Record<string, ReadonlyArray<FakeWindow>>
   /** Records a request the proxy finished, and streams `usage-recorded`. */
@@ -507,6 +513,7 @@ export const fakeDaemon = (
     formerAccounts: [],
     prices: {},
     limits: [],
+    history: [],
     providerLimits: {},
     usageCalls: [],
     refreshes: [],
@@ -606,6 +613,10 @@ export const fakeDaemon = (
           wait()
         })
         return json(answer)
+      }
+      if (url.pathname === "/api/limits/history" && daemon.history !== undefined) {
+        const to = Date.now()
+        return json({ from: to - 7 * 86_400_000, to, windows: daemon.history })
       }
       if (url.pathname === "/api/limits/refresh" && method === "POST") {
         return refreshCall(typeof init?.body === "string" ? init.body : "{}")

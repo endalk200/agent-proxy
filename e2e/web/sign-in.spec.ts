@@ -119,9 +119,11 @@ test("adds a Codex account with a pasted callback URL", async ({ page }) => {
   await added.getByRole("textbox", { name: "Label" }).fill("Codex Pro")
   await page.keyboard.press("Enter")
 
-  await expect(page.getByRole("region", { name: "Codex" })).toContainText(
+  await expect(page.getByRole("region", { name: "Codex", exact: true })).toContainText(
     "New sessions go to Codex Pro",
   )
+  // Its limits are read at once, and with them its pool gets a runway.
+  await expect(page.getByRole("region", { name: "Codex runway" })).toContainText(/now \d+%/)
   await expect
     .poll(held)
     .toEqual(["claude 1 Work me@work.example active", "codex 1 Codex Pro carol@example.com active"])

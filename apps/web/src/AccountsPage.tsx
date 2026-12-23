@@ -67,6 +67,7 @@ import {
 } from "./model.ts"
 import { PlanBadge } from "./RemoveAccount.tsx"
 import { liveResets, ResetsBadge } from "./resets.tsx"
+import { RunwayCard } from "./RunwayCard.tsx"
 import type { SignInRequest } from "./SignIn.tsx"
 import { ProviderMark, Tip } from "./ui.tsx"
 import { isRefreshing, useUsage } from "./usage.tsx"
@@ -236,7 +237,7 @@ export function ServingBadge() {
   )
 }
 
-/** The accounts page body: one table per pool, or the first-run guide. */
+/** The accounts page body: whether each pool's week lasts, then a table per pool; or the first-run guide. */
 export function AccountsPage(props: {
   list: AccountList
   now: number
@@ -266,6 +267,7 @@ export function AccountsPage(props: {
         Drag, or press the up and down arrow keys, to change its priority. Each arrow key press
         either shares the next priority over or moves past it.
       </p>
+      <RunwayCard list={list} />
       {list.pools.map((pool) => (
         <PoolSection
           key={pool.provider}
