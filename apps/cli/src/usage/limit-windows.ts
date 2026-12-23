@@ -1,5 +1,6 @@
 import { Clock, Context, Effect, Layer, PubSub, type Scope } from "effect"
 
+import { burnPerDay, burnPeriod, type HistoryPoint, sameReading } from "./burn.ts"
 import { UsageStore } from "./store.ts"
 import {
   compareWindows,
@@ -18,6 +19,9 @@ import {
  * endpoint. Per window, the newer "as of" wins, whatever its source. The
  * windows live in memory for the router and the daemon API, and in the
  * usage store, so a restarted daemon starts from what it knew.
+ *
+ * Each window's recent readings are kept too, for its burn rate; the usage
+ * store keeps all of them.
  *
  * Each account's limit resets are kept beside its windows, from the same
  * usage endpoint reads. A read replaces them all; one that could not say
@@ -72,6 +76,11 @@ export interface AccountLimits {
     readonly usedPct: number
     readonly resetsAt: number
     readonly asOf: number
+    /**
+     * The burn rate, in points of `usedPct` a day: over the last hour for a
+     * 5-hour window, day for a weekly one, and 7 days for a monthly one.
+     */
+    readonly burnPctPerDay: number
     /** For a spend limit only: the money spent and the most allowed, in the currency's major units. */
     readonly spend?: SpendView | undefined
   }>
@@ -81,11 +90,27 @@ export interface AccountLimits {
   readonly canBuyReset: boolean
 }
 
+/** An account's recent readings by window id: enough of each to work out its burn rate. */
+type Recent = ReadonlyMap<string, ReadonlyArray<HistoryPoint>>
+
+/** The longest stretch a burn rate looks back over. */
+const LONGEST_BURN_MS = burnPeriod("monthly")
+
+/** `points` without those that ended before window `id`'s burn period at `now`. */
+const trim = (id: string, points: ReadonlyArray<HistoryPoint>, now: number) =>
+  points.slice(
+    Math.max(
+      0,
+      points.findLastIndex((point) => point.at <= now - burnPeriod(id)),
+    ),
+  )
+
 /** `windows` and `resets` as the daemon API reports them for `accountId` at `now`. */
 const toAccountLimits = (
   accountId: string,
   windows: ReadonlyArray<KnownWindow>,
   resets: KnownResets | undefined,
+  recent: Recent | undefined,
   now: number,
 ): AccountLimits => ({
   accountId,
@@ -96,6 +121,8 @@ const toAccountLimits = (
     usedPct: Math.round(window.usedShare * 1000) / 10,
     resetsAt: window.resetsAt,
     asOf: window.asOf,
+    burnPctPerDay:
+      Math.round((burnPerDay(window.id, recent?.get(window.id) ?? [], now) ?? 0) * 10_000) / 100,
     spend: window.spend === undefined ? undefined : spendView(window.spend),
   })),
   limitResets: (resets?.resets ?? [])
@@ -197,9 +224,30 @@ export class LimitWindows extends Context.Service<
           ),
         ),
       )
+      const recent = new Map<string, Map<string, ReadonlyArray<HistoryPoint>>>()
+      const history = yield* store
+        .history((yield* Clock.currentTimeMillis) - LONGEST_BURN_MS)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("could not read the limit history").pipe(
+              Effect.annotateLogs({ cause: error.message }),
+              Effect.as([]),
+            ),
+          ),
+        )
+      for (const { accountId, windowId, points } of history) {
+        const windows = recent.get(accountId) ?? new Map<string, ReadonlyArray<HistoryPoint>>()
+        recent.set(accountId, windows.set(windowId, points))
+      }
       const changed = yield* PubSub.unbounded<AccountLimits>()
       const report = (accountId: string, now: number) =>
-        toAccountLimits(accountId, current.get(accountId) ?? [], resets.get(accountId), now)
+        toAccountLimits(
+          accountId,
+          current.get(accountId) ?? [],
+          resets.get(accountId),
+          recent.get(accountId),
+          now,
+        )
       const announce = (accountId: string) =>
         Effect.flatMap(Clock.currentTimeMillis, (now) =>
           PubSub.publish(changed, report(accountId, now)),
@@ -238,6 +286,8 @@ export class LimitWindows extends Context.Service<
         const before = new Map((current.get(accountId) ?? []).map((window) => [window.id, window]))
         const after = new Map(before)
         const written: Array<KnownWindow> = []
+        const moved: Array<KnownWindow> = []
+        const readings = recent.get(accountId) ?? new Map<string, ReadonlyArray<HistoryPoint>>()
         for (const window of windows) {
           const known = before.get(window.id)
           if (known !== undefined && known.asOf > asOf) continue
@@ -251,6 +301,12 @@ export class LimitWindows extends Context.Service<
           const next: KnownWindow = { ...window, asOf, source }
           after.set(window.id, next)
           written.push(next)
+          const points = readings.get(window.id) ?? []
+          const reading = { at: asOf, usedShare: window.usedShare, resetsAt: window.resetsAt }
+          const last = points.at(-1)
+          if (last !== undefined && sameReading(last, reading)) continue
+          moved.push(next)
+          readings.set(window.id, trim(window.id, [...points, reading], asOf))
         }
         const reported = new Set(windows.map((window) => window.id))
         const removed =
@@ -259,7 +315,9 @@ export class LimitWindows extends Context.Service<
                 (window) => !reported.has(window.id) && window.asOf <= asOf,
               )
             : []
+        // A window dropped keeps its readings: it may only be left out for a while.
         for (const window of removed) after.delete(window.id)
+        recent.set(accountId, readings)
         if (written.length === 0 && removed.length === 0) {
           if (resetsChanged) yield* announce(accountId)
           return
@@ -270,13 +328,19 @@ export class LimitWindows extends Context.Service<
             accountId,
             written,
             removed.map((window) => window.id),
+            moved,
           )
           .pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("could not save limit windows").pipe(
+            Effect.catch((error) => {
+              // Forgotten here too, so the next reading records them again.
+              for (const { id } of moved) {
+                const kept = (readings.get(id) ?? []).filter((point) => point.at !== asOf)
+                readings.set(id, kept)
+              }
+              return Effect.logWarning("could not save limit windows").pipe(
                 Effect.annotateLogs({ account: accountId, cause: error.message }),
-              ),
-            ),
+              )
+            }),
           )
         yield* announce(accountId)
       })
@@ -295,6 +359,7 @@ export class LimitWindows extends Context.Service<
       const forget = Effect.fnUntraced(function* (accountId: string) {
         forgotten.add(accountId)
         current.delete(accountId)
+        recent.delete(accountId)
         resets.delete(accountId)
         yield* store
           .forgetWindows(accountId)

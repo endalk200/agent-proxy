@@ -110,6 +110,8 @@ const fakes = (options: {
             series: () => unused,
             breakdown: () => unused,
             windows: unused,
+            history: () => unused,
+            costBetween: () => unused,
             saveWindows: () => unused,
             forgetWindows: () => unused,
             resets: unused,

@@ -2,6 +2,7 @@ import { Clock, Effect, Schema } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 
 import { AccountStore } from "../accounts/store.ts"
+import { limitHistory } from "../usage/limit-history.ts"
 import { LimitWindows } from "../usage/limit-windows.ts"
 import { LimitPoller } from "../usage/poller.ts"
 import { isTimeZone, parseDay, type RangeKey, type UsageRange } from "../usage/ranges.ts"
@@ -20,6 +21,8 @@ import { apiError, type LocalOnly } from "./http.ts"
  *   left out); and `account`, which narrows every number to one account.
  * - `GET /api/limits` lists every account's limit windows and limit resets,
  *   and whether its provider offers it an instant reset to buy.
+ * - `GET /api/limits/history` answers how every account's limit windows moved
+ *   over the last 7 days, and how much each holds next to its pool's others.
  * - `POST /api/limits/refresh` with `{ "accountId"?: string }` reads the
  *   provider's usage endpoint for that account, or for every account, and
  *   answers every account's limit windows once the reads finish.
@@ -136,6 +139,21 @@ export const usageRoutes = (router: HttpRouter.HttpRouter, localOnly: LocalOnly)
           Effect.catchTag("AccountStoreError", (error) =>
             Effect.succeed(apiError(500, error.message)),
           ),
+        ),
+      ),
+    ),
+    router.add(
+      "GET",
+      "/api/limits/history",
+      localOnly(
+        Effect.gen(function* () {
+          const accounts = yield* (yield* AccountStore).list
+          return HttpServerResponse.jsonUnsafe(yield* limitHistory(accounts))
+        }).pipe(
+          Effect.catchTags({
+            AccountStoreError: (error) => Effect.succeed(apiError(500, error.message)),
+            UsageStoreError: (error) => Effect.succeed(apiError(500, error.message)),
+          }),
         ),
       ),
     ),
