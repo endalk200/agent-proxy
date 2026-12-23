@@ -307,13 +307,7 @@ export function Sparkline(props: {
   if (n < 2 || present.length === 0) {
     return (
       <div ref={ref} className="relative w-full" style={{ height }}>
-        <svg
-          width={width}
-          height={height}
-          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a drawn chart is one image; <img> cannot hold it
-          role="img"
-          aria-label={props.label}
-        />
+        <svg width={width} height={height} role="img" aria-label={props.label} />
       </div>
     )
   }
