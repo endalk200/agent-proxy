@@ -12,6 +12,10 @@ export default mergeConfig(
     test: {
       name: "unit",
       environment: "happy-dom",
+      // Tests name build assets in the page; none of them exist to load.
+      environmentOptions: {
+        happyDOM: { settings: { handleDisabledFileLoadingAsSuccess: true } },
+      },
       include: ["src/**/*.test.{ts,tsx}"],
     },
   }),
