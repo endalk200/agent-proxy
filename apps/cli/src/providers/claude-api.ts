@@ -378,7 +378,9 @@ const claudeReset = (value: unknown, models: ReadonlyArray<string>): ObservedRes
  * or none when it lists none it can be trusted on: the block is missing or
  * unreadable, or Claude did not take the daemon for Claude Code
  * (`ineligible_reason: "surface"`). Any other answer is the account's
- * resets, an empty list included.
+ * resets, an empty list included. A spent grant is left out: Claude goes on
+ * listing it until it expires, with `resets_left: 0` (confirmed live on
+ * 2026-12-25).
  */
 const claudeResets = (body: Json): ResetsRead | undefined => {
   const status = asObject(body["cedar_ember"])
@@ -386,7 +388,9 @@ const claudeResets = (body: Json): ResetsRead | undefined => {
   const grants = status["grants"]
   if (!Array.isArray(grants)) return undefined
   const models = scopedModels(body)
-  const resets = grants.map((grant) => claudeReset(grant, models))
+  const resets = grants
+    .filter((grant) => asObject(grant)?.["resets_left"] !== 0)
+    .map((grant) => claudeReset(grant, models))
   return resets.every((reset) => reset !== undefined) ? { resets, canBuy: false } : undefined
 }
 
