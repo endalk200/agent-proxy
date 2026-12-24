@@ -91,6 +91,15 @@ const claudeProfile = (person: FakePerson) => {
   }
 }
 
+/** A limit reset a fake account was granted. */
+interface FakeReset {
+  readonly id: string
+  readonly name: string
+  readonly grantedAt: number
+  readonly endsAt: number
+  spent: boolean
+}
+
 /** True for a Claude token of a seat that pays for each request: any token naming `usage-based`. */
 const isUsageBased = (token: string) => token.includes("usage-based")
 
@@ -174,10 +183,14 @@ const RESETS: Readonly<
   codex: [{ id: "RateLimitResetCredit_fake", name: "Full reset", days: 19 }],
 }
 
-/** Claude's usage endpoint: 5-hour, weekly and a Fable weekly window, and the `cedar_ember` block when asked as Claude Code. */
+/**
+ * Claude's usage endpoint: 5-hour, weekly and a Fable weekly window, and the
+ * `cedar_ember` block when asked as Claude Code. A redeemed grant stays listed
+ * there with none left, as Claude does (confirmed live on 2026-12-25).
+ */
 const claudeUsage = (
   token: string,
-  resets: ReadonlyArray<{ id: string; name: string; grantedAt: number; endsAt: number }>,
+  resets: ReadonlyArray<FakeReset>,
   refilled: boolean,
   claudeCode: boolean,
 ) => {
@@ -196,8 +209,10 @@ const claudeUsage = (
             clears: reset.id.includes("fable")
               ? ["five_hour", "seven_day_overage_included"]
               : ["five_hour", "seven_day", "seven_day_overage_included"],
-            usable_now: true,
-            unavailable_reason: null,
+            resets_total: 1,
+            resets_left: reset.spent ? 0 : 1,
+            usable_now: !reset.spent,
+            unavailable_reason: reset.spent ? "unavailable" : null,
             gives_back_weekly: reset.id.includes("fable"),
             type: "full",
           }))
@@ -437,11 +452,8 @@ export const startFakeProviders = async (port = 0): Promise<FakeProviders> => {
   }
 
   const startedAt = Date.now()
-  /** Each token's limit resets not yet redeemed, by provider and token. */
-  const held = new Map<
-    string,
-    Array<{ id: string; name: string; grantedAt: number; endsAt: number }>
-  >()
+  /** Each token's limit resets, redeemed ones included, by provider and token. */
+  const held = new Map<string, Array<FakeReset>>()
   /** Tokens that redeemed a limit reset, whose windows read 0% used since. */
   const refilled = new Set<string>()
   const resetsOf = (provider: FakeProvider, token: string) => {
@@ -453,17 +465,19 @@ export const startFakeProviders = async (port = 0): Promise<FakeProviders> => {
         name: reset.name,
         grantedAt: startedAt - GRANTED_DAYS_AGO * DAY_MS,
         endsAt: startedAt + reset.days * DAY_MS,
+        spent: false,
       }))
       held.set(key, resets)
     }
     return resets
   }
+  const unspentOf = (provider: FakeProvider, token: string) =>
+    resetsOf(provider, token).filter((reset) => !reset.spent)
   /** Spends `token`'s limit reset `id`; false when it holds none by that id. */
   const redeem = (provider: FakeProvider, token: string, id: unknown) => {
-    const resets = resetsOf(provider, token)
-    const index = resets.findIndex((reset) => reset.id === id)
-    if (index === -1) return false
-    resets.splice(index, 1)
+    const reset = unspentOf(provider, token).find((candidate) => candidate.id === id)
+    if (reset === undefined) return false
+    reset.spent = true
     refilled.add(`${provider} ${token}`)
     return true
   }
@@ -490,7 +504,7 @@ export const startFakeProviders = async (port = 0): Promise<FakeProviders> => {
       }
       if (url.pathname === "/codex/backend-api/wham/rate-limit-reset-credits") {
         return send(response, 200, {
-          credits: resetsOf("codex", token).map((reset) => ({
+          credits: unspentOf("codex", token).map((reset) => ({
             id: reset.id,
             reset_type: "codex_rate_limits",
             is_supported_by_plan: true,
@@ -499,7 +513,7 @@ export const startFakeProviders = async (port = 0): Promise<FakeProviders> => {
             expires_at: new Date(reset.endsAt).toISOString(),
             title: reset.name,
           })),
-          available_count: resetsOf("codex", token).length,
+          available_count: unspentOf("codex", token).length,
           immediate_reset_purchase_eligible: true,
         })
       }
@@ -549,7 +563,7 @@ export const startFakeProviders = async (port = 0): Promise<FakeProviders> => {
                   fresh,
                   (request.headers["user-agent"] ?? "").startsWith("claude-cli/"),
                 )
-            : codexUsage(bearer, resetsOf("codex", bearer).length, fresh),
+            : codexUsage(bearer, unspentOf("codex", bearer).length, fresh),
         )
       }
       if (

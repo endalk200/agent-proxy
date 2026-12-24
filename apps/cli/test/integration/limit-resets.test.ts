@@ -312,6 +312,30 @@ layer(services)("limit resets", (it) => {
       }),
   )
 
+  it.effect("a Claude grant with uses left is listed, even one not usable right now", () =>
+    Effect.gen(function* () {
+      const home = yield* makeHome({
+        accounts: [{ provider: "claude", id: "work", providerAccountId: CLAUDE_ACCOUNT }],
+        prepare: ({ claude }) =>
+          claude.answerUsageWith(
+            claudeWithGrants(
+              resetGrant({ id: "spent", resets_left: 0, usable_now: false }),
+              resetGrant({ id: "waiting", usable_now: false, unavailable_reason: "cooldown" }),
+              resetGrant({ id: "uncounted", resets_left: undefined }),
+            ),
+          ),
+      })
+      const limits = yield* eventually(
+        home.limits,
+        (all: Limits) => resetsOf(all, "work").length > 0,
+      )
+      expect(resetsOf(limits, "work")).toMatchObject([
+        { id: "waiting", usableNow: false, unavailableReason: "cooldown" },
+        { id: "uncounted", usableNow: true },
+      ])
+    }),
+  )
+
   it.effect("the daemon's Claude reads name the Claude Code version it last proxied", () =>
     Effect.gen(function* () {
       const home = yield* makeHome({
@@ -352,7 +376,10 @@ layer(services)("limit resets", (it) => {
         expect(before.json.accounts[0]).toMatchObject({ id: "work", status: "cooling-down" })
         const reads = home.claude.usageRequests().length
 
-        grants = []
+        // Claude goes on listing a spent grant until it expires, with none left.
+        grants = [
+          resetGrant({ resets_left: 0, usable_now: false, unavailable_reason: "unavailable" }),
+        ]
         home.claude.answerApiWith(() =>
           json({ type: "message", usage: { input_tokens: 1, output_tokens: 1 } }),
         )
