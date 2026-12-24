@@ -17,6 +17,7 @@ import { type Account, createDaemonClient, type OpenEventStream } from "./daemon
 import { DashboardPage } from "./DashboardPage.tsx"
 import { useLiveUpdates } from "./LiveUpdates.ts"
 import { accountsOf, hostOf, labelsText, place, priorityCount } from "./model.ts"
+import { useNewBuild } from "./NewBuild.ts"
 import { NoticeProvider } from "./Notices.tsx"
 import { RemoveAccountDialog } from "./RemoveAccount.tsx"
 import { usePage } from "./route.ts"
@@ -85,6 +86,7 @@ function Dashboard(props: DashboardProps) {
     live.onEvent,
     onUsage,
   )
+  useNewBuild(fetchImpl, view.info?.startedAt)
   const actions = useAccountActions(view, client)
   // A cooldown's countdown ticks each second; otherwise times move by the minute.
   const cooling = view.accounts?.accounts.some((account) => account.status === "cooling-down")

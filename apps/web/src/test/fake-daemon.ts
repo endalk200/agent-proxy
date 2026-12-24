@@ -283,6 +283,12 @@ export interface FakeDaemon {
   holdLimitsRead: boolean
   /** How long each `/api/usage/*` answer takes, in milliseconds; it answers what it held when asked. */
   usageDelayMs: number
+  /** The dashboard's `index.html` as it serves it; undefined when it has no build to serve. */
+  page: string | undefined
+  /** How many times the dashboard asked for its page. */
+  pageLoads: number
+  /** Starts again: `GET /api/daemon` reports a new start. Set `reachable` around it to drop streams. */
+  readonly restart: () => void
 }
 
 const json = (body: unknown, status = 200) =>
@@ -392,6 +398,8 @@ export const fakeDaemon = (
   const streams = new Set<Stream>()
   let reachable = true
   let stalled = false
+  // Ninety and a half minutes ago: "1h 30m" for as long as a test runs.
+  let startedAt = Date.now() - (90 * 60 + 30) * 1000
 
   /** Connects `stream` once the daemon answers, as EventSource keeps trying to. */
   const connect = (stream: Stream) =>
@@ -520,6 +528,11 @@ export const fakeDaemon = (
     holdRefresh: false,
     holdLimitsRead: false,
     usageDelayMs: 0,
+    page: undefined,
+    pageLoads: 0,
+    restart: () => {
+      startedAt += 1000
+    },
     record: (row) => {
       daemon.usage.push(row)
       const { at, provider, accountId, model, client, status, tokens } = row
@@ -622,6 +635,12 @@ export const fakeDaemon = (
         return refreshCall(typeof init?.body === "string" ? init.body : "{}")
       }
       switch (url.pathname) {
+        case "/":
+          daemon.pageLoads += 1
+          return new Response(daemon.page ?? "Not built", {
+            status: daemon.page === undefined ? 404 : 200,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          })
         case "/api/accounts":
           return json({ accounts: daemon.accounts, pools: daemon.pools })
         case "/api/daemon":
@@ -630,8 +649,7 @@ export const fakeDaemon = (
             address: daemon.address,
             version: "0.0.0",
             build: "abc1234",
-            // Ninety and a half minutes ago: "1h 30m" for as long as a test runs.
-            startedAt: new Date(Date.now() - (90 * 60 + 30) * 1000).toISOString(),
+            startedAt: new Date(startedAt).toISOString(),
             uptimeSeconds: 90 * 60,
           })
         case "/api/key":

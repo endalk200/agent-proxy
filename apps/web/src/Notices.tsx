@@ -4,6 +4,7 @@ import { type ReactNode, useMemo } from "react"
 
 import {
   Toast,
+  ToastAction,
   ToastClose,
   ToastContent,
   ToastDescription,
@@ -17,7 +18,8 @@ import { cn } from "@/lib/utils"
 /**
  * Notices: short toasts in the corner that say what happened: to something
  * the owner just did, such as a change the daemon refused, or to an account
- * while the page was open, such as a cooldown starting.
+ * while the page was open, such as a cooldown starting. One stays until it is
+ * answered: that the daemon now serves a newer dashboard, with a Reload button.
  */
 
 /** A notice's colour: `ok` green, `warn` amber, `error` red, `info` neutral. */
@@ -33,6 +35,8 @@ export interface Notify {
   readonly error: (title: string, description: string) => void
   readonly info: (title: string, description: string) => void
   readonly show: (notice: Notice) => void
+  /** Says a newer dashboard is there, with a button to reload into it; shown once however often it is called. */
+  readonly updated: () => void
 }
 
 /**
@@ -82,6 +86,7 @@ function NoticeList() {
             <ToastTitle />
             <ToastDescription className="text-pretty" />
           </div>
+          {toast.actionProps !== undefined && <ToastAction className="self-center" />}
           <ToastClose aria-label="Dismiss" className="-mt-1 -mr-1" />
         </ToastContent>
       </Toast>
@@ -115,6 +120,15 @@ export const useNotify = (): Notify => {
       show,
       error: (title, description) => show({ tone: "error", title, description }),
       info: (title, description) => show({ tone: "info", title, description }),
+      updated: () =>
+        void add({
+          id: "updated",
+          title: "agent-proxy was updated",
+          description: "This page is from before the update.",
+          type: "info",
+          timeout: 0,
+          actionProps: { children: "Reload", onClick: () => window.location.reload() },
+        }),
     }
   }, [add])
 }
