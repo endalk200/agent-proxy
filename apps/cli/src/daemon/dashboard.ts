@@ -41,9 +41,16 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 /** The dashboard's pages other than `/`, which it routes itself; each is served `index.html`. */
 const PAGES = new Set(["accounts"])
 
-/** Vite names everything under `assets/` by its content hash, so it never changes. */
-const cacheControlFor = (relative: string) =>
-  relative.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-cache"
+/**
+ * Vite names everything under `assets/` by its content hash, so it never
+ * changes. `index.html` names the build's assets, so the browser may not keep
+ * it at all: with `no-cache`, a browser that restores a tab or goes back
+ * shows its old copy without asking, and with it the old build.
+ */
+const cacheControlFor = (relative: string) => {
+  if (relative.startsWith("assets/")) return "public, max-age=31536000, immutable"
+  return relative === "index.html" ? "no-store" : "no-cache"
+}
 
 const notFound = HttpServerResponse.text("Not found", { status: 404 })
 

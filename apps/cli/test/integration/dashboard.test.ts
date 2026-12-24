@@ -86,13 +86,13 @@ layer(
     ProviderEndpoints.layer,
   ),
 )("daemon dashboard", (it) => {
-  it.effect("serves the dashboard's index.html at /, never cached", () =>
+  it.effect("serves the dashboard's index.html at /, never stored by the browser", () =>
     Effect.gen(function* () {
       const daemon = yield* makeDaemon((built) => [built])
       const page = yield* get(`${daemon.address}/`)
       expect(page.status).toBe(200)
       expect(page.contentType).toMatch(/^text\/html/)
-      expect(page.cacheControl).toBe("no-cache")
+      expect(page.cacheControl).toBe("no-store")
       expect(page.body).toBe(INDEX)
     }),
   )
@@ -115,7 +115,7 @@ layer(
             body: INDEX,
           })
           expect(page.contentType).toMatch(/^text\/html/)
-          expect(page.cacheControl).toBe("no-cache")
+          expect(page.cacheControl).toBe("no-store")
         }
       }
     }),
