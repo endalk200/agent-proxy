@@ -33,6 +33,7 @@ import { ProxyKey } from "../proxy/proxy-key.ts"
 import { buildLabel, RuntimeInfo } from "../runtime-info.ts"
 import { LimitWindows } from "../usage/limit-windows.ts"
 import { LimitPoller } from "../usage/poller.ts"
+import { Projects } from "../usage/projects.ts"
 import { Redeemer } from "../usage/redeem.ts"
 import { UsageStore } from "../usage/store.ts"
 import { AccountEvents } from "./account-events.ts"
@@ -223,7 +224,9 @@ export const startDaemon = Effect.gen(function* () {
               Layer.provideMerge(LimitPoller.layer),
               Layer.provideMerge(Layer.mergeAll(CredentialKeeper.layer, AccountEvents.layer)),
               Layer.provideMerge(Router.layer),
-              Layer.provideMerge(LimitWindows.layer),
+              Layer.provideMerge(
+                Layer.mergeAll(LimitWindows.layer, Projects.layer(config.listen.host)),
+              ),
               Layer.provideMerge(UsageStore.layer),
               Layer.provideMerge(AccountStore.layer),
               Layer.provideMerge(AccountChanges.layer),

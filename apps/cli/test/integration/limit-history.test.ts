@@ -7,7 +7,7 @@ import { TestClock } from "effect/testing"
 import { LimitWindows } from "../../src/usage/limit-windows.ts"
 import { UsageStore, UsageStoreError } from "../../src/usage/store.ts"
 import { modelLimit, streamedMessage } from "../support/fake-claude.ts"
-import { HOUR, makeHome, NOW, services, sse } from "../support/usage-home.ts"
+import { beforeInsights, HOUR, makeHome, NOW, services, sse } from "../support/usage-home.ts"
 
 // Limit history, in-process, as in limit-windows.test.ts: a real daemon, fake
 // providers and Effect's test clock. Windows move by what the fakes answer to
@@ -203,6 +203,7 @@ layer(services)("limit history", (it) => {
           Effect.sync(() => {
             // The file as the build before limit history left it.
             const db = new Database(`${home.dataDir}/usage.sqlite`)
+            beforeInsights(db)
             db.run("DROP TABLE limit_history")
             db.run("PRAGMA user_version = 6")
             db.close()
@@ -292,6 +293,9 @@ layer(services)("limit history", (it) => {
         summary: () => unused,
         series: () => unused,
         breakdown: () => unused,
+        hasProject: () => unused,
+        saveProject: () => unused,
+        skillLoads: () => unused,
         windows: Effect.succeed(new Map()),
         history: () => Effect.succeed([]),
         costBetween: () => unused,

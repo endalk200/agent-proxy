@@ -9,6 +9,7 @@ import {
   type ResetsRead,
   type TokenCounts,
 } from "../usage/usage.ts"
+import { claudeDetails, claudeSession } from "./claude-request.ts"
 import { ProviderEndpoints } from "./endpoints.ts"
 import {
   asObject,
@@ -430,9 +431,6 @@ const organizationOf = (providerAccountId: string) => {
   return organization === undefined || organization === "" ? undefined : organization
 }
 
-/** The session Claude Code (and opencode's Claude Agent, which runs it) names; subagents carry their parent's (spike #6). */
-const SESSION_HEADER = "x-claude-code-session-id"
-
 export class ClaudeApi extends Context.Service<ClaudeApi, UpstreamApi>()("agent-proxy/ClaudeApi") {
   static readonly layer = Layer.effect(
     ClaudeApi,
@@ -460,7 +458,9 @@ export class ClaudeApi extends Context.Service<ClaudeApi, UpstreamApi>()("agent-
           })
           return yield* sendUpstream(http, "claude", endpoints.apiBaseUrl, request, headers)
         }),
-        sessionOf: (request) => request.headers[SESSION_HEADER]?.trim() || undefined,
+        sessionOf: claudeSession,
+        detailsOf: claudeDetails,
+        requestIdOf: (headers) => headers["request-id"]?.trim() || undefined,
         limitsOf: (answer, now) => claudeLimits(answer.status, answer.headers, now),
         mayRefuse: (status) => status === 403,
         cannotServe: ({ status, body }) =>

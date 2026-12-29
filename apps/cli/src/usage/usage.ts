@@ -47,6 +47,37 @@ export type UsageStatus = "success" | "failed" | "limited" | "incomplete"
 /** The client a request came from, as its `User-Agent` and headers say. */
 export type ClientName = "claude-code" | "codex" | "opencode" | "other"
 
+/** Which of a session's agents sent a request: its main agent, or a subagent (GLOSSARY.md, *Subagent*). */
+export type AgentKind = "main" | "subagent"
+
+/** One time a skill's instructions entered a session (GLOSSARY.md, *Skill load*). */
+export interface SkillLoad {
+  /** The same for every request that carries this load, so storing it twice keeps one. */
+  readonly id: string
+  readonly skill: string
+}
+
+/** The folder a client says its session works in. */
+export interface SentFolder {
+  readonly path: string
+  /** Its repository's `origin` remote, when the client sends that too. */
+  readonly remote?: string | undefined
+}
+
+/**
+ * What a request says about the work it is for (ADR-0011). Anything the
+ * client did not say, or said in a way this build cannot read, is left out.
+ */
+export interface RequestDetails {
+  readonly effort?: string | undefined
+  readonly agent?: AgentKind | undefined
+  readonly folder?: SentFolder | undefined
+  /** The skill loads new since the model's last reply. */
+  readonly skillLoads: ReadonlyArray<SkillLoad>
+}
+
+export const noDetails: RequestDetails = { skillLoads: [] }
+
 /** One proxied generation request, as the usage store keeps it. */
 export interface UsageRow {
   /** When the response ended, epoch milliseconds. */
@@ -62,6 +93,12 @@ export interface UsageRow {
   /** From the request arriving to its response ending. */
   readonly latencyMs: number
   readonly tokens: TokenCounts
+  /** How hard the client asked the model to think, in the provider's own words. */
+  readonly effort: string | undefined
+  readonly agent: AgentKind | undefined
+  /** The provider's own id for the request, from its answer. */
+  readonly requestId: string | undefined
+  readonly skillLoads: ReadonlyArray<SkillLoad>
 }
 
 /** What a provider's answer or usage endpoint says about one limit window. */
