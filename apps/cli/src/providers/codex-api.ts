@@ -4,6 +4,7 @@ import { type Headers, HttpClient, HttpClientRequest } from "effect/http"
 import type { Account } from "../accounts/account.ts"
 import type { LimitSignal } from "../accounts/router.ts"
 import type { ObservedReset, ObservedWindow, ResetsRead } from "../usage/usage.ts"
+import { codexDetails, codexSession } from "./codex-request.ts"
 import { ProviderEndpoints } from "./endpoints.ts"
 import {
   asObject,
@@ -15,7 +16,6 @@ import {
   parseObject,
   postRedeem,
   type ProviderAnswer,
-  type ProxiedRequest,
   readUsageEndpoint,
   type RedeemAnswer,
   retryAfterMs,
@@ -308,19 +308,6 @@ const codexRedeemed = (answer: Json): RedeemAnswer | undefined => {
   }
 }
 
-/**
- * The session a request belongs to: Codex's `session-id` header, else the
- * body's `prompt_cache_key`, which opencode sends without the header (spike
- * #6). Codex sends both, and they are equal.
- */
-const codexSession = (request: ProxiedRequest): string | undefined => {
-  const header = request.headers["session-id"]?.trim()
-  if (header) return header
-  if (request.body.byteLength === 0) return undefined
-  const key = parseObject(new TextDecoder().decode(request.body))?.["prompt_cache_key"]
-  return typeof key === "string" && key.trim() !== "" ? key : undefined
-}
-
 export class CodexApi extends Context.Service<CodexApi, UpstreamApi>()("agent-proxy/CodexApi") {
   static readonly layer = Layer.effect(
     CodexApi,
@@ -340,6 +327,8 @@ export class CodexApi extends Context.Service<CodexApi, UpstreamApi>()("agent-pr
           return yield* sendUpstream(http, "codex", endpoints.apiBaseUrl, request, headers)
         }),
         sessionOf: codexSession,
+        detailsOf: codexDetails,
+        requestIdOf: (headers) => headers["x-oai-request-id"]?.trim() || undefined,
         limitsOf: (answer, now) => codexLimits(answer.status, answer.headers, answer.body, now),
         mayRefuse: (status) => status === 400,
         cannotServe: (answer) => (codexCannotServe(answer) ? "request" : undefined),

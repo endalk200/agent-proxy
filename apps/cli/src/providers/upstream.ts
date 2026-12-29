@@ -12,7 +12,7 @@ import {
 
 import { type Account, type Provider, providerNames } from "../accounts/account.ts"
 import type { LimitSignal } from "../accounts/router.ts"
-import type { ObservedWindow, ResetsRead, TokenCounts } from "../usage/usage.ts"
+import type { ObservedWindow, RequestDetails, ResetsRead, TokenCounts } from "../usage/usage.ts"
 import { transportCode } from "./provider.ts"
 
 /**
@@ -46,6 +46,12 @@ export interface ProxiedRequest {
   readonly body: Uint8Array
 }
 
+/** What a request says, read without changing it: its headers, and its body when that is a JSON object. */
+export interface RequestContent {
+  readonly headers: Headers.Headers
+  readonly body: Json | undefined
+}
+
 export interface UpstreamApi {
   /**
    * Sends `request` to the provider as `account`, whose access token is
@@ -58,8 +64,12 @@ export interface UpstreamApi {
     account: Account,
     accessToken: string,
   ) => Effect.Effect<HttpClientResponse.HttpClientResponse, ProviderUnreachable>
-  /** The session `request` belongs to, as its client names it, if it does. */
-  readonly sessionOf: (request: ProxiedRequest) => string | undefined
+  /** The session a request belongs to, as its client names it, if it does. */
+  readonly sessionOf: (request: RequestContent) => string | undefined
+  /** What a generation request says about the work it is for: names only, never other prompt text (ADR-0011). */
+  readonly detailsOf: (request: RequestContent) => RequestDetails
+  /** The provider's own id for the request it answered, from the answer's headers. */
+  readonly requestIdOf: (headers: Headers.Headers) => string | undefined
   /**
    * What the provider's answer says about the account's limits, `now` being
    * the time in epoch milliseconds. `body` is given for a 429, and for an

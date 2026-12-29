@@ -18,7 +18,7 @@ const isLoopback = (ip: string) =>
  * non-loopback address the daemon listens on, which only this machine can
  * connect from (a client on this machine reaching that address arrives from it).
  */
-const isThisMachine = (ip: string, listenHost: string) =>
+export const isThisMachine = (ip: string, listenHost: string) =>
   isLoopback(ip) || ip === listenHost || ip === `::ffff:${listenHost}`
 
 /** The daemon API's error body, `{ "error": message }`, with `status`. */

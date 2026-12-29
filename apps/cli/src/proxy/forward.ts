@@ -20,9 +20,10 @@ import { CredentialKeeper } from "../accounts/keeper.ts"
 import { type Cooldown, Router } from "../accounts/router.ts"
 import { AccountStore } from "../accounts/store.ts"
 import { AccountEvents } from "../daemon/account-events.ts"
-import type { ProxiedRequest, UpstreamApi } from "../providers/upstream.ts"
+import { parseObject, type RequestContent, type UpstreamApi } from "../providers/upstream.ts"
 import { LimitWindows } from "../usage/limit-windows.ts"
 import { LimitPoller } from "../usage/poller.ts"
+import { Projects } from "../usage/projects.ts"
 import { UsageStore } from "../usage/store.ts"
 import { type ClientName, noTokens, type TokenCounts, type UsageStatus } from "../usage/usage.ts"
 import { InFlight } from "./in-flight.ts"
@@ -261,17 +262,10 @@ const markUsed = (account: Account) =>
     ),
   )
 
-/** The `model` a request's JSON body asks for, if it names one, read without changing the body. */
-const modelOf = (request: ProxiedRequest) => {
-  if (request.body.byteLength === 0) return undefined
-  try {
-    const body: unknown = JSON.parse(decoder.decode(request.body))
-    const model =
-      typeof body === "object" && body !== null && "model" in body ? body.model : undefined
-    return typeof model === "string" && model.trim() !== "" ? model.trim() : undefined
-  } catch {
-    return undefined
-  }
+/** The `model` a request's body asks for, if it names one. */
+const modelOf = ({ body }: RequestContent) => {
+  const model = body?.["model"]
+  return typeof model === "string" && model.trim() !== "" ? model.trim() : undefined
 }
 
 /**
@@ -383,7 +377,7 @@ export const forward = <I>(
     let record: (
       accountId: string,
       status: UsageStatus,
-      tokens?: TokenCounts,
+      answered?: { readonly tokens?: TokenCounts; readonly headers?: Headers.Headers },
     ) => Effect.Effect<void> = recordNothing
     // Whether this request's row is recorded, or left to the relayed body to record.
     let settled = false
@@ -414,15 +408,26 @@ export const forward = <I>(
       const router = yield* Router
       const api = yield* upstream
       const limits = yield* LimitWindows
-      const session = api.sessionOf(proxied)
-      const model = modelOf(proxied)
+      // Read once, and never changed: the provider gets the bytes the client sent.
+      const content: RequestContent = {
+        headers: proxied.headers,
+        body: parseObject(decoder.decode(proxied.body)),
+      }
+      const session = api.sessionOf(content)
+      const model = modelOf(content)
       if (recordsUsage) {
         const usage = yield* UsageStore
         const events = yield* AccountEvents
         const recorded = model ?? "unknown"
         const client = clientOf(proxied.headers)
+        const { effort, agent, folder, skillLoads } = api.detailsOf(content)
+        const projects = yield* Projects
+        const ref = session === undefined ? undefined : { provider, session }
+        if (ref !== undefined && folder !== undefined) {
+          yield* projects.startedIn(ref, folder, request.peerAddress)
+        }
         // A store that cannot record never fails or holds up the response.
-        record = (accountId, status, tokens = noTokens) =>
+        record = (accountId, status, { tokens = noTokens, headers } = {}) =>
           Effect.gen(function* () {
             settled = true
             const at = yield* Clock.currentTimeMillis
@@ -436,8 +441,12 @@ export const forward = <I>(
               status,
               latencyMs: at - startedAt,
               tokens,
+              effort,
+              agent,
+              requestId: headers === undefined ? undefined : api.requestIdOf(headers),
+              skillLoads,
             })
-            yield* events.usageRecorded({
+            const announce = events.usageRecorded({
               at,
               provider,
               accountId,
@@ -446,6 +455,8 @@ export const forward = <I>(
               status,
               tokens,
             })
+            // Whoever hears of the request asks about it: by then its project is known.
+            yield* ref === undefined ? announce : projects.afterLookup(ref, announce)
           }).pipe(
             Effect.catchTag("UsageStoreError", (cause) =>
               Effect.logWarning("could not record usage").pipe(
@@ -465,9 +476,10 @@ export const forward = <I>(
       const spent = (account: Account, response: HttpClientResponse.HttpClientResponse) =>
         recordsUsage
           ? (body: string) => {
-              if (!isSuccess(response.status)) return record(account.id, "failed")
-              const usage = api.usageOf(body)
-              return record(account.id, usage.complete ? "success" : "incomplete", usage.tokens)
+              const { headers } = response
+              if (!isSuccess(response.status)) return record(account.id, "failed", { headers })
+              const { complete, tokens } = api.usageOf(body)
+              return record(account.id, complete ? "success" : "incomplete", { tokens, headers })
             }
           : undefined
       const send = (account: Account, accessToken: string) =>
@@ -510,15 +522,16 @@ export const forward = <I>(
       for (;;) {
         const choice = yield* router.choose(provider, { session, model }, tried)
         if (choice._tag === "CoolingDown") {
-          yield* record(choice.accountId, "limited")
-          return limited?.accountId === choice.accountId && limited.answer.body !== undefined
-            ? replay(limited.answer)
+          const answer = limited?.accountId === choice.accountId ? limited.answer : undefined
+          yield* record(choice.accountId, "limited", answer)
+          return answer?.body !== undefined
+            ? replay(answer)
             : coolingDown(choice.cooldown, yield* Clock.currentTimeMillis, choice.model)
         }
         if (choice._tag === "Unavailable") {
           // A limit this request met whose cooldown has already run out.
           if (limited?.answer.body !== undefined) {
-            yield* record(limited.accountId, "limited")
+            yield* record(limited.accountId, "limited", limited.answer)
             return replay(limited.answer)
           }
           if (refused?.answer.body === undefined) {
@@ -526,7 +539,7 @@ export const forward = <I>(
             return noAccount(choice.accounts)
           }
           // The client is shown this account's refusal, so it is the one recorded.
-          yield* record(refused.accountId, "failed")
+          yield* record(refused.accountId, "failed", refused.answer)
           return replay(refused.answer)
         }
         const account = choice.account
@@ -598,7 +611,7 @@ export const forward = <I>(
           yield* markUsed(account)
           // An answer read first is an error the client gets as it came.
           if (read) {
-            yield* record(account.id, "failed")
+            yield* record(account.id, "failed", buffered)
             settled = true
             return replay(buffered)
           }

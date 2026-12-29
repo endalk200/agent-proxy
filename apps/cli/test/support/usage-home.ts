@@ -1,3 +1,5 @@
+import type { Database } from "bun:sqlite"
+
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect, Exit, FileSystem, Layer, Scope } from "effect"
 import { FetchHttpClient } from "effect/http"
@@ -20,6 +22,17 @@ import { type FakeCodex, fakeCodex } from "./fake-codex.ts"
 /** 2026-11-18 09:00 UTC, which is 18:00 in Tokyo. */
 export const NOW = Date.UTC(2026, 10, 18, 9, 0, 0)
 export const HOUR = 3_600_000
+
+/** Takes a usage file back to schema version 7, from before the daemon recorded what usage was for. */
+export const beforeInsights = (db: Database) => {
+  for (const column of ["effort", "agent", "request_id"]) {
+    db.run(`ALTER TABLE usage DROP COLUMN ${column}`)
+  }
+  for (const table of ["projects", "session_projects", "skill_loads", "skill_loads_since"]) {
+    db.run(`DROP TABLE ${table}`)
+  }
+  db.run("PRAGMA user_version = 7")
+}
 
 /** How long a test waits on the event stream before failing, in real time. */
 const STREAM_WAIT_MS = 3000

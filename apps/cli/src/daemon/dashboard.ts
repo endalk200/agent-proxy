@@ -39,7 +39,7 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 }
 
 /** The dashboard's pages other than `/`, which it routes itself; each is served `index.html`. */
-const PAGES = new Set(["accounts"])
+const PAGES = new Set(["insights", "accounts"])
 
 /**
  * Vite names everything under `assets/` by its content hash, so it never

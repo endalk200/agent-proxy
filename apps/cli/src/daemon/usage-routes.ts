@@ -6,19 +6,29 @@ import { limitHistory } from "../usage/limit-history.ts"
 import { LimitWindows } from "../usage/limit-windows.ts"
 import { LimitPoller } from "../usage/poller.ts"
 import { isTimeZone, parseDay, type RangeKey, type UsageRange } from "../usage/ranges.ts"
-import { type UsageQuery, UsageStore, type UsageStoreError } from "../usage/store.ts"
+import {
+  type BreakdownBy,
+  type UsageQuery,
+  UsageStore,
+  type UsageStoreError,
+} from "../usage/store.ts"
 import { apiError, type LocalOnly } from "./http.ts"
 
 /**
  * The daemon API's usage and limit-window operations:
  *
  * - `GET /api/usage/summary`, `GET /api/usage/series?by=model&metric=tokens|cost`
- *   (tokens when left out) and `GET /api/usage/breakdown?by=model|account`
+ *   (tokens when left out) and
+ *   `GET /api/usage/breakdown?by=model|account|project|effort|agent`
  *   answer range questions. Each
  *   takes `range=6h|24h|7d|30d|90d|lifetime`, or `range=custom` with `from`
  *   and `to` as inclusive `YYYY-MM-DD` days (7d when left out); `tz`, the
  *   viewer's IANA zone, which calendar days follow (the daemon's own when
- *   left out); and `account`, which narrows every number to one account.
+ *   left out); `account`, which narrows every number to one account; and
+ *   `project`, which narrows them to one project by its id, or to `unknown`.
+ * - `GET /api/usage/skills` counts skill loads per skill, for the same
+ *   ranges and `project`. A load belongs to a session, not an account, so it
+ *   takes no `account`.
  * - `GET /api/limits` lists every account's limit windows and limit resets,
  *   and whether its provider offers it an instant reset to buy.
  * - `GET /api/limits/history` answers how every account's limit windows moved
@@ -27,6 +37,8 @@ import { apiError, type LocalOnly } from "./http.ts"
  *   provider's usage endpoint for that account, or for every account, and
  *   answers every account's limit windows once the reads finish.
  */
+
+const BREAKDOWNS: ReadonlyArray<BreakdownBy> = ["model", "account", "project", "effort", "agent"]
 
 const RANGE_KEYS: ReadonlySet<string> = new Set(["6h", "24h", "7d", "30d", "90d", "lifetime"])
 
@@ -58,7 +70,7 @@ const queryOf = (params: URLSearchParams): UsageQuery | string => {
   } else {
     return `Unknown range "${key}". Expected ${RANGE_SHAPE}.`
   }
-  return { range, tz, accountId: account }
+  return { range, tz, accountId: account, projectId: params.get("project") ?? undefined }
 }
 
 const searchParams = Effect.map(
@@ -124,11 +136,22 @@ export const usageRoutes = (router: HttpRouter.HttpRouter, localOnly: LocalOnly)
       "/api/usage/breakdown",
       localOnly(
         usageRoute((store, query, params) => {
-          const by = params.get("by")
-          return by === "model" || by === "account"
-            ? store.breakdown(query, by)
-            : "A breakdown is by=model or by=account."
+          const by = BREAKDOWNS.find((candidate) => candidate === params.get("by"))
+          return by === undefined
+            ? `A breakdown is ${BREAKDOWNS.map((known) => `by=${known}`).join(", ")}.`
+            : store.breakdown(query, by)
         }),
+      ),
+    ),
+    router.add(
+      "GET",
+      "/api/usage/skills",
+      localOnly(
+        usageRoute((store, query) =>
+          query.accountId === undefined
+            ? store.skillLoads(query)
+            : "Skill loads are not kept by account.",
+        ),
       ),
     ),
     router.add(

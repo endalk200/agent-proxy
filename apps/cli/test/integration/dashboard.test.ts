@@ -107,7 +107,7 @@ layer(
         }),
       ]) {
         const daemon = yield* makeDaemon(source)
-        for (const path of ["/accounts", "/accounts?range=30d"]) {
+        for (const path of ["/accounts", "/accounts?range=30d", "/insights?project=a%2Fb"]) {
           const page = yield* get(`${daemon.address}${path}`)
           expect({ path, status: page.status, body: page.body }).toEqual({
             path,
