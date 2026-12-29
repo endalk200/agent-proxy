@@ -508,9 +508,22 @@ const CONTEXT_BAND =
     ? "0"
     : contextSizes.map((size) => `(uncached + cache_read + cache_write > ${size})`).join(" + ")
 
+/** Where T3 Code keeps a folder for each thread started outside any project. */
+const SCRATCH = "/.t3/scratch"
+
+/**
+ * The project a stored one is counted as, in SQL: T3 Code names a new folder
+ * for each scratch thread, so those outside git count together as the folder
+ * that holds them all. Each keeps its own row in the file.
+ */
+const countedAs = (project: string) =>
+  `CASE WHEN ${project} LIKE '/%${SCRATCH}/%'
+     THEN substr(${project}, 1, instr(${project}, '${SCRATCH}/') + ${SCRATCH.length - 1})
+     ELSE ${project} END`
+
 /** What a range scan can split its groups by, beyond what every one is split by, in SQL. */
 const DIMENSIONS = {
-  project: "session_projects.project_id",
+  project: countedAs("session_projects.project_id"),
   effort: "usage.provider || ':' || effort",
   agent: "agent",
 } as const
@@ -536,7 +549,9 @@ const conditions = (
       ...(accountId === undefined ? [] : ["account_id = $account"]),
       ...(projectId === undefined
         ? []
-        : [`session_projects.project_id ${projectId === UNKNOWN ? "IS NULL" : "= $project"}`]),
+        : projectId === UNKNOWN
+          ? ["session_projects.project_id IS NULL"]
+          : [`${DIMENSIONS.project} = ${countedAs("$project")}`]),
     ],
     values: {
       ...(accountId === undefined ? {} : { account: accountId }),
@@ -997,7 +1012,9 @@ const make = (db: Database, openedAt: number) => {
                   partlyUnpriced: tally.unpricedTokens > 0 && tally.pricedTokens > 0,
                   share: total === 0 ? 0 : tally.total / total,
                   account: names?.get(key) ?? null,
-                  project: projects?.get(key) ?? null,
+                  project:
+                    projects?.get(key) ??
+                    (by === "project" && key.endsWith(SCRATCH) ? { name: "Scratch" } : null),
                   effort: by === "effort" ? effortOf(key) : null,
                 }
               })

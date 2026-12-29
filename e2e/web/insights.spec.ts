@@ -75,7 +75,7 @@ test("proxied requests appear by project, and choosing one narrows the page to i
     .getByRole("link", { name: "Insights" })
     .click()
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Insights")
-  const projects = page.getByRole("table", { name: "Projects" })
+  const projects = page.getByRole("region", { name: "Projects" })
   await expect(projects.getByRole("button", { name: "tool" })).toBeVisible()
   await expect(projects.getByRole("button", { name: "site" })).toBeVisible()
   const skills = page.getByRole("table", { name: "Skill loads" })

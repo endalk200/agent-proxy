@@ -64,6 +64,15 @@ export const rangeWords = (range: UsageRange): string => {
   }
 }
 
+/**
+ * Says there is no `what` in `range`, narrowed to `within` when given: "No
+ * requests in the last 7 days, in darash.", or "No requests yet."
+ */
+export const noneIn = (what: string, range: UsageRange, within?: string): string =>
+  range.key === "lifetime"
+    ? `No ${[what, within, "yet"].filter((part) => part !== undefined).join(" ")}.`
+    : `No ${what} in ${[rangeWords(range), within].filter((part) => part !== undefined).join(", ")}.`
+
 const rangeLabels: Readonly<Record<RangeKey, string>> = {
   "6h": "6h",
   "24h": "24h",

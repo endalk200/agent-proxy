@@ -323,6 +323,42 @@ layer(services)("projects", (it) => {
     }),
   )
 
+  it.effect(
+    "T3 Code's scratch threads count as one project, but a repository in one is its own",
+    () =>
+      Effect.gen(function* () {
+        const { home, folder, send, rows, projectsAre, skills } = yield* makeInsights
+        const scratch = join(folder, ".t3/scratch")
+        const threads = ["2026-12-01-one-aaaa1111", "2026-12-02-two-bbbb2222"].map((name) =>
+          join(scratch, name),
+        )
+        for (const thread of threads) mkdirSync(thread, { recursive: true })
+        for (const [i, thread] of threads.entries()) {
+          yield* send(
+            claudeCode({
+              session: `s${i}`,
+              messages: [user(...typedSkill("commit")), environment(thread)],
+            }),
+          )
+        }
+        yield* send(started("s3", repository(join(scratch, "cloned"), "git@github.com:o/tool.git")))
+        yield* send(started("s4", join(folder, ".t3/scratchpad")))
+
+        yield* projectsAre([
+          [scratch, 2],
+          [join(folder, ".t3/scratchpad"), 1],
+          ["github.com/o/tool", 1],
+        ])
+        const breakdown = yield* home.usage("breakdown", { range: "24h", by: "project" })
+        expect(breakdown.rows[0]).toMatchObject({ key: scratch, project: { name: "Scratch" } })
+        expect(yield* rows("agent", { project: scratch })).toEqual([["main", 2]])
+        expect(yield* skills({ project: scratch })).toEqual({ commit: 2 })
+        expect(
+          (yield* home.usage("summary", { range: "24h", project: scratch })).requests.total,
+        ).toBe(2)
+      }),
+  )
+
   it.effect("narrows every usage question to a project, or to the usage of none", () =>
     Effect.gen(function* () {
       const { home, folder, send, rows, projectsAre, skills } = yield* makeInsights
