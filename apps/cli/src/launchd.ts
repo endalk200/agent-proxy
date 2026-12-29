@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process"
 
-import { Config, Context, Data, Effect, FileSystem, Layer, Option, Path } from "effect"
+import { Config, Context, Data, Effect, FileSystem, Layer, Option, Path, Schedule } from "effect"
 
 import { writeFileAtomic } from "./atomic-file.ts"
 
@@ -30,10 +30,27 @@ export interface Job {
   readonly lastExitCode: Option.Option<number>
 }
 
+/**
+ * How long `bootout` waits for launchd to let go of the job: 30 seconds, more
+ * than launchd gives a job to exit before it kills it.
+ */
+const UNLOAD_POLL = Schedule.spaced("50 millis")
+const UNLOAD_TRIES = 600
+
+/** `launchctl`'s exit statuses when it found no such job, from `bootout` and from any command. */
+const NO_SUCH_PROCESS = 3
+const NO_SUCH_SERVICE = 113
+/** `bootout`'s when the job is still exiting. */
+const IN_PROGRESS = 36
+
 const failed = (message: string) => (cause: unknown) => new LaunchdError({ message, cause })
 
 /** Runs `launchctl` with `args`, and returns its exit status and output. */
-const launchctl = (args: ReadonlyArray<string>) =>
+export type Launchctl = (
+  args: ReadonlyArray<string>,
+) => Effect.Effect<{ readonly status: number; readonly output: string }>
+
+const spawnLaunchctl: Launchctl = (args) =>
   Effect.sync(() => {
     const result = spawnSync("launchctl", args, { encoding: "utf8" })
     return {
@@ -53,88 +70,109 @@ export class Launchd extends Context.Service<
     readonly removePlist: Effect.Effect<void, LaunchdError>
     /** Loads the plist into launchd, which starts the job at once (`RunAtLoad`). */
     readonly bootstrap: Effect.Effect<void, LaunchdError>
-    /** Unloads the job, stopping it if it runs. Succeeds when it was not loaded. */
+    /**
+     * Unloads the job, stopping it if it runs, and waits until launchd has let
+     * go of it, so `bootstrap` can load it again. Succeeds when it was not loaded.
+     */
     readonly bootout: Effect.Effect<void, LaunchdError>
-    /** Runs the job now; with `kill`, stops a running one first. */
-    readonly kickstart: (options: { readonly kill: boolean }) => Effect.Effect<void, LaunchdError>
     /** The loaded job, `None` when launchd has not loaded it. */
     readonly job: Effect.Effect<Option.Option<Job>, LaunchdError>
   }
 >()("agent-proxy/Launchd") {
-  /** The real launchd, through `launchctl`, in the current user's GUI domain. */
-  static readonly layer = Layer.effect(
-    Launchd,
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
+  /** launchd as `launchctl` reaches it, in the current user's GUI domain. */
+  static readonly layerOf = (launchctl: Launchctl) =>
+    Layer.effect(
+      Launchd,
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
 
-      const plistFile = Config.NonEmptyString("HOME").pipe(
-        Effect.map((home) => path.join(home, "Library", "LaunchAgents", `${LABEL}.plist`)),
-        Effect.mapError(failed("HOME is not set, so the launch agent's plist cannot be found.")),
-      )
-      const domain = `gui/${process.getuid?.() ?? 0}`
-      const service = `${domain}/${LABEL}`
+        const plistFile = Config.NonEmptyString("HOME").pipe(
+          Effect.map((home) => path.join(home, "Library", "LaunchAgents", `${LABEL}.plist`)),
+          Effect.mapError(failed("HOME is not set, so the launch agent's plist cannot be found.")),
+        )
+        const domain = `gui/${process.getuid?.() ?? 0}`
+        const service = `${domain}/${LABEL}`
 
-      const run = (args: ReadonlyArray<string>, what: string) =>
-        Effect.flatMap(launchctl(args), (result) =>
-          result.status === 0
-            ? Effect.void
-            : Effect.fail(
-                new LaunchdError({
-                  message: `launchctl could not ${what} (exit ${result.status}): ${result.output}`,
-                }),
-              ),
+        const run = (args: ReadonlyArray<string>, what: string) =>
+          Effect.flatMap(launchctl(args), (result) =>
+            result.status === 0
+              ? Effect.void
+              : Effect.fail(
+                  new LaunchdError({
+                    message: `launchctl could not ${what} (exit ${result.status}): ${result.output}`,
+                  }),
+                ),
+          )
+
+        const job = Effect.map(launchctl(["print", service]), (result) =>
+          result.status === 0 ? Option.some(parseJob(result.output)) : Option.none<Job>(),
         )
 
-      return Launchd.of({
-        plistFile,
-        readPlist: Effect.flatMap(plistFile, (file) =>
-          fs.readFileString(file).pipe(
-            Effect.asSome,
-            Effect.catchIf(
-              (error) => error.reason._tag === "NotFound",
-              () => Effect.succeedNone,
+        return Launchd.of({
+          plistFile,
+          readPlist: Effect.flatMap(plistFile, (file) =>
+            fs.readFileString(file).pipe(
+              Effect.asSome,
+              Effect.catchIf(
+                (error) => error.reason._tag === "NotFound",
+                () => Effect.succeedNone,
+              ),
+              Effect.mapError(failed(`Could not read ${file}`)),
             ),
-            Effect.mapError(failed(`Could not read ${file}`)),
           ),
-        ),
-        writePlist: (content) =>
-          Effect.flatMap(plistFile, (file) =>
+          writePlist: (content) =>
+            Effect.flatMap(plistFile, (file) =>
+              fs
+                .makeDirectory(path.dirname(file), { recursive: true })
+                .pipe(
+                  Effect.andThen(writeFileAtomic(file, content, { mode: 0o644 })),
+                  Effect.provideService(FileSystem.FileSystem, fs),
+                  Effect.provideService(Path.Path, path),
+                  Effect.mapError(failed(`Could not write ${file}`)),
+                ),
+            ),
+          removePlist: Effect.flatMap(plistFile, (file) =>
             fs
-              .makeDirectory(path.dirname(file), { recursive: true })
-              .pipe(
-                Effect.andThen(writeFileAtomic(file, content, { mode: 0o644 })),
-                Effect.provideService(FileSystem.FileSystem, fs),
-                Effect.provideService(Path.Path, path),
-                Effect.mapError(failed(`Could not write ${file}`)),
-              ),
+              .remove(file, { force: true })
+              .pipe(Effect.mapError(failed(`Could not remove ${file}`))),
           ),
-        removePlist: Effect.flatMap(plistFile, (file) =>
-          fs
-            .remove(file, { force: true })
-            .pipe(Effect.mapError(failed(`Could not remove ${file}`))),
-        ),
-        bootstrap: Effect.flatMap(plistFile, (file) =>
-          run(["bootstrap", domain, file], "load the launch agent"),
-        ),
-        bootout: Effect.flatMap(launchctl(["bootout", service]), (result) =>
-          // 3 (no such process) and 113 (could not find service): it was not loaded.
-          result.status === 0 || result.status === 3 || result.status === 113
-            ? Effect.void
-            : Effect.fail(
-                new LaunchdError({
-                  message: `launchctl could not unload the launch agent (exit ${result.status}): ${result.output}`,
-                }),
-              ),
-        ),
-        kickstart: ({ kill }) =>
-          run(["kickstart", ...(kill ? ["-k"] : []), service], "start the launch agent"),
-        job: Effect.map(launchctl(["print", service]), (result) =>
-          result.status === 0 ? Option.some(parseJob(result.output)) : Option.none(),
-        ),
-      })
-    }),
-  )
+          bootstrap: Effect.flatMap(plistFile, (file) =>
+            run(["bootstrap", domain, file], "load the launch agent"),
+          ),
+          bootout: Effect.gen(function* () {
+            const before = yield* job
+            const result = yield* launchctl(["bootout", service])
+            if (result.status === NO_SUCH_PROCESS || result.status === NO_SUCH_SERVICE) return
+            if (result.status !== 0 && result.status !== IN_PROGRESS) {
+              return yield* new LaunchdError({
+                message: `launchctl could not unload the launch agent (exit ${result.status}): ${result.output}`,
+              })
+            }
+            // It returns while a job that is slow to exit still runs. One that
+            // runs as another pid is a new one, which another command loaded.
+            const pidBefore = Option.flatMap(before, (found) => found.pid)
+            const gone = yield* launchctl(["print", service]).pipe(
+              Effect.map((printed) => {
+                if (printed.status !== 0) return printed.status === NO_SUCH_SERVICE
+                const { pid } = parseJob(printed.output)
+                return Option.isSome(pid) && !Option.contains(pidBefore, pid.value)
+              }),
+              Effect.repeat({ schedule: UNLOAD_POLL, until: (is) => is, times: UNLOAD_TRIES }),
+            )
+            if (!gone) {
+              return yield* new LaunchdError({
+                message: "launchd did not unload the launch agent within 30 seconds.",
+              })
+            }
+          }),
+          job,
+        })
+      }),
+    )
+
+  /** The real launchd. */
+  static readonly layer = Launchd.layerOf(spawnLaunchctl)
 }
 
 /** Reads a job's pid and last exit code from `launchctl print`. */

@@ -3,6 +3,7 @@ import { expect, layer } from "@effect/vitest"
 import {
   ConfigProvider,
   Console,
+  Duration,
   Effect,
   Exit,
   Fiber,
@@ -16,7 +17,7 @@ import { TestClock } from "effect/testing"
 
 import { Browser } from "../../src/browser.ts"
 import { runCli } from "../../src/cli.ts"
-import { Launchd } from "../../src/launchd.ts"
+import { Launchd, LaunchdError } from "../../src/launchd.ts"
 import { Processes } from "../../src/processes.ts"
 import { ProviderEndpoints } from "../../src/providers/endpoints.ts"
 import { RuntimeInfo } from "../../src/runtime-info.ts"
@@ -90,6 +91,7 @@ const makeHome = (options: Options = {}) =>
 
     const startDaemon = (
       supervised: boolean,
+      bootTime: Duration.Input = 0,
     ): Effect.Effect<{ readonly pid: number; readonly fiber: Fiber.Fiber<unknown, unknown> }> =>
       Effect.gen(function* () {
         const pid = nextPid++
@@ -97,7 +99,7 @@ const makeHome = (options: Options = {}) =>
           ["daemon", "run"],
           supervised ? { AGENT_PROXY_SUPERVISED: "1" } : {},
           pid,
-        ).pipe(Effect.provideContext(services), Effect.forkIn(scope))
+        ).pipe(Effect.delay(bootTime), Effect.provideContext(services), Effect.forkIn(scope))
         daemons.set(pid, { fiber, supervised })
         return { pid, fiber }
       })
@@ -115,6 +117,8 @@ const makeHome = (options: Options = {}) =>
 
     let plist = Option.none<string>()
     let loaded = false
+    /** What another command does right after this one's next `bootout`. */
+    let rival: Effect.Effect<unknown> = Effect.void
     const launchd = Launchd.of({
       plistFile: Effect.succeed(`${home}/Library/LaunchAgents/dev.endalk200.agent-proxy.plist`),
       readPlist: Effect.sync(() => plist),
@@ -129,26 +133,22 @@ const makeHome = (options: Options = {}) =>
       }),
       bootstrap: Effect.gen(function* () {
         calls.push("launchd bootstrap")
+        if (loaded) {
+          return yield* new LaunchdError({ message: "launchctl could not load the launch agent" })
+        }
         loaded = true
         // RunAtLoad.
         yield* startDaemon(true)
       }),
       bootout: Effect.gen(function* () {
-        calls.push("launchd bootout")
         const pid = supervisedPid()
+        calls.push(`launchd bootout${Option.isSome(pid) ? " of a running daemon" : ""}`)
         if (loaded && Option.isSome(pid)) yield* stopDaemon(pid.value)
         loaded = false
+        const then = rival
+        rival = Effect.void
+        yield* then
       }),
-      kickstart: ({ kill }) =>
-        Effect.gen(function* () {
-          calls.push(kill ? "launchd kickstart -k" : "launchd kickstart")
-          const pid = supervisedPid()
-          if (Option.isSome(pid)) {
-            if (!kill) return
-            yield* stopDaemon(pid.value)
-          }
-          yield* startDaemon(true)
-        }),
       job: Effect.sync(() =>
         loaded ? Option.some({ pid: supervisedPid(), lastExitCode: Option.none() }) : Option.none(),
       ),
@@ -175,7 +175,8 @@ const makeHome = (options: Options = {}) =>
         signal: (target, signal) =>
           Effect.gen(function* () {
             calls.push(`signal ${signal}`)
-            yield* stopDaemon(target)
+            // Like kill(2), it returns at once; the daemon exits once it has drained.
+            yield* stopDaemon(target).pipe(Effect.delay("300 millis"), Effect.forkIn(scope))
           }),
         isAlive: (target) => Effect.sync(() => isAlive(target)),
       })
@@ -234,6 +235,15 @@ const makeHome = (options: Options = {}) =>
       /** Unloads the agent behind the CLI's back, as `launchctl bootout` by hand would. */
       unload: Effect.sync(() => {
         loaded = false
+      }),
+      /** launchd starts the daemon by itself, as after a crash; it answers after `bootTime`. */
+      launchdStarts: (bootTime: Duration.Input) => startDaemon(true, bootTime),
+      /** Has another command load the agent between this one's next unload and load. */
+      loadedByRival: Effect.sync(() => {
+        rival = Effect.suspend(() => {
+          loaded = true
+          return startDaemon(true)
+        })
       }),
       /** Starts the daemon by hand, as `daemon start` does without the agent. */
       startByHand: cli(["daemon", "start"]),
@@ -417,7 +427,9 @@ layer(
     Layer.succeed(Browser, Browser.of({ open: () => Effect.die("no browser in this test") })),
   ),
 )("agent-proxy daemon with the launch agent", (it) => {
-  it.effect("start goes through launchd, loading the agent first if it is not loaded", () =>
+  // Always a fresh load: macOS pins an agent loaded at login to the binary it
+  // had then, and kills the first start of the one an update installs.
+  it.effect("start has launchd load the agent afresh, whether or not it is loaded", () =>
     TestClock.withLive(
       Effect.gen(function* () {
         const home = yield* makeHome()
@@ -426,15 +438,15 @@ layer(
         home.calls.length = 0
 
         expect(yield* home.cli(["daemon", "start"])).toMatch(STARTED)
-        expect(home.calls).toEqual(["launchd kickstart"])
+        expect(home.calls).toEqual(["launchd bootout", "launchd bootstrap"])
         expect(supervision(home)).toBe("true")
 
-        // Unloaded, as after `launchctl bootout` by hand: start loads it again.
+        // Unloaded, as after `launchctl bootout` by hand.
         yield* home.cli(["daemon", "stop"])
         yield* home.unload
         home.calls.length = 0
         expect(yield* home.cli(["daemon", "start"])).toMatch(STARTED)
-        expect(home.calls).toEqual(["launchd bootstrap"])
+        expect(home.calls).toEqual(["launchd bootout", "launchd bootstrap"])
       }),
     ),
   )
@@ -468,8 +480,77 @@ layer(
         expect(yield* home.cli(["daemon", "restart"])).toMatch(
           /^agent-proxy daemon restarted by its launch agent \(pid \d+\) at http:\/\/127\.0\.0\.1:\d+$/,
         )
-        expect(home.calls).toEqual(["signal SIGTERM", "launchd kickstart -k"])
+        // Stopped with SIGTERM first, so the requests in flight finish.
+        expect(home.calls).toEqual(["signal SIGTERM", "launchd bootout", "launchd bootstrap"])
         expect(supervision(home)).toBe("true")
+      }),
+    ),
+  )
+
+  it.effect("start waits for a daemon launchd is already starting, and leaves it running", () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const home = yield* makeHome()
+        yield* home.cli(["daemon", "install"])
+        yield* home.cli(["daemon", "stop"])
+        const starting = yield* home.launchdStarts("500 millis")
+        home.calls.length = 0
+
+        expect(yield* home.cli(["daemon", "start"])).toContain(`(pid ${starting.pid})`)
+        expect(home.calls).toEqual([])
+      }),
+    ),
+  )
+
+  it.effect("restart replaces a supervised daemon that runs but does not answer", () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const home = yield* makeHome()
+        yield* home.cli(["daemon", "install"])
+        yield* home.cli(["daemon", "stop"])
+        const wedged = yield* home.launchdStarts("1 hour")
+        home.calls.length = 0
+
+        expect(yield* home.cli(["daemon", "restart"])).toContain("by its launch agent")
+        expect(home.calls).toEqual(["launchd bootout of a running daemon", "launchd bootstrap"])
+        expect(Option.getOrThrow(home.running()).pid).not.toBe(wedged.pid)
+      }),
+    ),
+  )
+
+  it.effect("restart accepts the daemon another command loaded at the same moment", () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const home = yield* makeHome()
+        yield* home.cli(["daemon", "install"])
+        yield* home.loadedByRival
+
+        expect(yield* home.cli(["daemon", "restart"])).toContain("restarted by its launch agent")
+        expect(supervision(home)).toBe("true")
+      }),
+    ),
+  )
+
+  it.effect("restart says why a supervised daemon could not start", () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const home = yield* makeHome()
+        yield* home.cli(["daemon", "install"])
+        const taken = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() }),
+          ),
+          (server) => Effect.promise(() => server.stop(true)),
+        )
+        yield* fs.writeFileString(
+          `${home.root}/config/agent-proxy/config.toml`,
+          `listen = "127.0.0.1:${taken.port}"\n`,
+        )
+
+        expect(yield* home.fails(["daemon", "restart"])).toContain(
+          `The daemon could not start: Could not listen on 127.0.0.1:${taken.port}`,
+        )
       }),
     ),
   )
@@ -525,7 +606,7 @@ layer(
         expect(yield* home.cli(["daemon", "uninstall"])).toBe(
           "Removed the launch agent and stopped the daemon it ran. Run it by hand with `agent-proxy daemon start`.",
         )
-        expect(home.calls).toEqual(["launchd bootout", "launchd remove plist"])
+        expect(home.calls).toEqual(["launchd bootout of a running daemon", "launchd remove plist"])
         expect(home.plist()).toStrictEqual(Option.none())
         expect(supervision(home)).toBe("stopped")
         expect(yield* home.fails(["daemon", "status"])).toContain("launch agent  not installed")

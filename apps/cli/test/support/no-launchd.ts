@@ -16,7 +16,6 @@ export const noLaunchd = Layer.succeed(
     removePlist: Effect.die("launchd is not available in this test"),
     bootstrap: Effect.die("launchd is not available in this test"),
     bootout: Effect.die("launchd is not available in this test"),
-    kickstart: () => Effect.die("launchd is not available in this test"),
     job: Effect.die("launchd is not available in this test"),
   }),
 )
