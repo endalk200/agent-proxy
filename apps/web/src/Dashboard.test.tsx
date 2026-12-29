@@ -62,9 +62,8 @@ describe("pages", () => {
     await within(nav()).findByRole("link", { name: "Accounts 3" })
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Dashboard")
     const links = within(nav()).getAllByRole("link")
-    expect(links.map(textOf)).toEqual(["Dashboard", "Accounts 3"])
-    expect(links[0]?.getAttribute("aria-current")).toBe("page")
-    expect(links[1]?.getAttribute("aria-current")).toBeNull()
+    expect(links.map(textOf)).toEqual(["Dashboard", "Insights", "Accounts 3"])
+    expect(links.map((link) => link.getAttribute("aria-current"))).toEqual(["page", null, null])
 
     fireEvent.click(within(nav()).getByRole("link", { name: "Accounts 3" }))
     expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Accounts")

@@ -1,4 +1,13 @@
-import { Check, ChevronsUpDown, Copy, LayoutDashboard, Laptop, Link, Users } from "lucide-react"
+import {
+  ChartPie,
+  Check,
+  ChevronsUpDown,
+  Copy,
+  LayoutDashboard,
+  Laptop,
+  Link,
+  Users,
+} from "lucide-react"
 import { type MouseEvent, useRef } from "react"
 
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
@@ -27,11 +36,12 @@ import { copyText, ProviderMark, useFlag } from "./ui.tsx"
 /** The page names, as the sidebar and the top bar show them. */
 export const pageNames: Readonly<Record<Page, string>> = {
   dashboard: "Dashboard",
+  insights: "Insights",
   accounts: "Accounts",
 }
 
 /**
- * The app shell's sidebar: the brand, the pages (Dashboard and Accounts),
+ * The app shell's sidebar: the brand, the pages (Dashboard, Insights and Accounts),
  * the pool strip, then Connect clients and the daemon this page talks to.
  * It collapses to icons, and becomes a drawer on narrow screens.
  */
@@ -89,6 +99,17 @@ export function Sidebar(props: {
                   >
                     <LayoutDashboard aria-hidden="true" />
                     <span>Dashboard</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={props.page === "insights"}
+                    tooltip="Insights"
+                    className="h-9"
+                    render={<a {...link("insights")} />}
+                  >
+                    <ChartPie aria-hidden="true" />
+                    <span>Insights</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
                 <SidebarMenuItem>

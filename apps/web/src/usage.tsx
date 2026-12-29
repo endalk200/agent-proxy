@@ -205,7 +205,7 @@ export function useUsageFeed(
 }
 
 export interface UsageAnswer<A> {
-  /** The latest answer, kept on screen while the next one loads. */
+  /** The latest answer, kept on screen while the next one loads, unless that fails. */
   readonly data: A | undefined
   /** True while the answer shown is for another key, such as the last range. */
   readonly stale: boolean
@@ -291,10 +291,12 @@ export function useUsageQuery<A>(
     }
   }, [subscribe, run, throttleMs, about])
 
+  const error = state.key !== key && state.error?.key === key ? state.error.message : undefined
   return {
-    data: state.data,
+    // Another key's answer stands in while this one's loads, never once it cannot come.
+    data: error === undefined ? state.data : undefined,
     stale: state.key !== key,
-    error: state.key !== key && state.error?.key === key ? state.error.message : undefined,
+    error,
   }
 }
 

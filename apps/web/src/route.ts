@@ -1,16 +1,17 @@
 import { useSyncExternalStore } from "react"
 
 /**
- * The pages live at paths, `/` the dashboard and `/accounts`, moved between
- * with the History API so a link or a reload lands on the same page. Search
+ * The pages live at paths, `/` the dashboard, `/insights` and `/accounts`,
+ * moved between with the History API so a link or a reload lands on the same page. Search
  * params carry view state, such as the usage range, and survive moving
  * between pages.
  */
 
-export type Page = "dashboard" | "accounts"
+export type Page = "dashboard" | "insights" | "accounts"
 
 export const pagePaths: Readonly<Record<Page, string>> = {
   dashboard: "/",
+  insights: "/insights",
   accounts: "/accounts",
 }
 
@@ -27,8 +28,11 @@ const subscribe = (listener: () => void) => {
   }
 }
 
-const pageOf = (path: string): Page =>
-  path.replace(/\/+$/, "") === pagePaths.accounts ? "accounts" : "dashboard"
+const pageOf = (path: string): Page => {
+  const bare = path.replace(/\/+$/, "")
+  if (bare === pagePaths.insights) return "insights"
+  return bare === pagePaths.accounts ? "accounts" : "dashboard"
+}
 
 /** The page the address bar names. */
 export const usePage = (): Page => useSyncExternalStore(subscribe, () => pageOf(location.pathname))

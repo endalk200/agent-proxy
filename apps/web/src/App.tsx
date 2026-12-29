@@ -15,6 +15,7 @@ import { type AccountControls, AccountsPage } from "./AccountsPage.tsx"
 import { ConnectClientsDialog } from "./ConnectClients.tsx"
 import { type Account, createDaemonClient, type OpenEventStream } from "./daemon-api.ts"
 import { DashboardPage } from "./DashboardPage.tsx"
+import { InsightsPage } from "./InsightsPage.tsx"
 import { useLiveUpdates } from "./LiveUpdates.ts"
 import { accountsOf, hostOf, labelsText, place, priorityCount } from "./model.ts"
 import { useNewBuild } from "./NewBuild.ts"
@@ -52,8 +53,8 @@ interface DashboardProps {
 }
 
 /**
- * The dashboard: a sidebar app shell around the Dashboard and Accounts
- * pages, following the daemon API of the daemon that serves it. Every prop
+ * The dashboard: a sidebar app shell around the Dashboard, Insights and
+ * Accounts pages, following the daemon API of the daemon that serves it. Every prop
  * exists for tests.
  */
 export function App(props: DashboardProps) {
@@ -221,6 +222,8 @@ function Dashboard(props: DashboardProps) {
                   openId={openId}
                   openAccount={(account) => setOpenId(account.id)}
                 />
+              ) : page === "insights" ? (
+                <InsightsPage loaded={list !== undefined} reachable={reachable} />
               ) : (
                 <>
                   <PageHeader

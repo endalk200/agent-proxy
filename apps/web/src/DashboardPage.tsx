@@ -1,20 +1,10 @@
-import { ArrowRight, CalendarDays, TriangleAlert } from "lucide-react"
+import { ArrowRight, TriangleAlert } from "lucide-react"
 import { type ReactNode, useMemo, useState } from "react"
 
 import { PageContent, PageHeader } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-} from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
@@ -24,18 +14,23 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
 
 import {
-  Donut,
+  BreakdownCard,
+  type BreakdownKind,
+  CELL,
+  colorSlots,
+  HEAD,
+  ModelsCard,
+  NUM,
+  Seg,
+} from "./breakdown.tsx"
+import {
   Legend,
   OTHER,
   SegBar,
   seriesColor,
-  hashOf,
-  SLOT_COUNT,
-  type Slice,
   slotColor,
   Sparkline,
   StackedColumns,
@@ -50,7 +45,6 @@ import {
   type AccountStatus,
   type BreakdownAccount,
   type BreakdownRow,
-  type RangeKey,
   type SeriesMetric,
   totalTokens,
   type UsageRange,
@@ -58,19 +52,10 @@ import {
   type UsageSummary,
 } from "./daemon-api.ts"
 import { DashCard, Empty, Pending } from "./DashCard.tsx"
-import {
-  ago,
-  bucketText,
-  compact,
-  count,
-  dayText,
-  isoDay,
-  parseIsoDay,
-  pct,
-  usd,
-} from "./format.ts"
+import { ago, bucketText, compact, count, pct, usd } from "./format.ts"
 import { LimitCell, type WindowColumn, windowColumns, visibleLimits } from "./limits.tsx"
 import { accountsOf, statusLabels } from "./model.ts"
+import { RangePicker, rangeWords, useRange } from "./range.tsx"
 import { pageLink, setSearchParams, useSearchParam } from "./route.ts"
 import { ProviderMark, Tip } from "./ui.tsx"
 import { rangeKey, type UsageAnswer, useUsage, useUsageQuery } from "./usage.tsx"
@@ -113,161 +98,6 @@ export function DashboardPage(props: DashboardProps) {
         </PageContent>
       )}
     </>
-  )
-}
-
-// --------------------------------------------------------------- the range
-
-const RANGE_KEYS: ReadonlyArray<RangeKey> = ["6h", "24h", "7d", "30d", "90d", "custom", "lifetime"]
-const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
-
-/** The range in the address: `?range=…`, with `from` and `to` for a custom one; 7d otherwise. */
-function useRange(): UsageRange {
-  const key = useSearchParam("range")
-  const from = useSearchParam("from")
-  const to = useSearchParam("to")
-  if (key === "custom") {
-    return from !== null &&
-      to !== null &&
-      DAY_PATTERN.test(from) &&
-      DAY_PATTERN.test(to) &&
-      from <= to
-      ? { key, from, to }
-      : { key: "7d" }
-  }
-  const known = RANGE_KEYS.find((candidate) => candidate === key)
-  return known === undefined || known === "custom" ? { key: "7d" } : { key: known }
-}
-
-/** "the last 7 days", "Nov 1 – Nov 12": the range in words. */
-const rangeWords = (range: UsageRange): string => {
-  switch (range.key) {
-    case "6h":
-      return "the last 6 hours"
-    case "24h":
-      return "the last 24 hours"
-    case "7d":
-      return "the last 7 days"
-    case "30d":
-      return "the last 30 days"
-    case "90d":
-      return "the last 90 days"
-    case "lifetime":
-      return "all time"
-    case "custom":
-      return range.from === range.to
-        ? dayText(parseIsoDay(range.from))
-        : `${dayText(parseIsoDay(range.from))} – ${dayText(parseIsoDay(range.to))}`
-  }
-}
-
-const rangeLabels: Readonly<Record<RangeKey, string>> = {
-  "6h": "6h",
-  "24h": "24h",
-  "7d": "7d",
-  "30d": "30d",
-  "90d": "90d",
-  custom: "Custom",
-  lifetime: "Lifetime",
-}
-
-/** Picks a preset range; 7d, the default, leaves the address bare. */
-const pickRange = (key: Exclude<RangeKey, "custom">) =>
-  setSearchParams({ range: key === "7d" ? undefined : key, from: undefined, to: undefined })
-
-/** The range control: a segmented row of presets, and Custom, which asks for two calendar days. */
-function RangePicker(props: { range: UsageRange }) {
-  const { range } = props
-  const [open, setOpen] = useState(false)
-  const today = isoDay(useNow(60_000))
-  const [from, setFrom] = useState(range.key === "custom" ? range.from : today)
-  const [to, setTo] = useState(range.key === "custom" ? range.to : today)
-  const valid = DAY_PATTERN.test(from) && DAY_PATTERN.test(to) && from <= to
-  return (
-    <ToggleGroup
-      aria-label="Range"
-      variant="outline"
-      size="sm"
-      spacing={0}
-      value={[range.key]}
-      onValueChange={(next) => {
-        const key = RANGE_KEYS.find((candidate) => next.includes(candidate))
-        if (key !== undefined && key !== "custom") pickRange(key)
-      }}
-      className="bg-background"
-    >
-      {RANGE_KEYS.map((key) =>
-        key === "custom" ? (
-          <Popover
-            key={key}
-            open={open}
-            onOpenChange={(next) => {
-              if (next && range.key === "custom") {
-                setFrom(range.from)
-                setTo(range.to)
-              }
-              setOpen(next)
-            }}
-          >
-            <PopoverTrigger render={<ToggleGroupItem value="custom" className="gap-1.5 px-3" />}>
-              <CalendarDays />
-              {range.key === "custom" ? rangeWords(range) : rangeLabels.custom}
-            </PopoverTrigger>
-            <PopoverContent align="end" sideOffset={8} className="w-80 gap-5 p-5">
-              <PopoverHeader>
-                <PopoverTitle className="text-base">Custom range</PopoverTitle>
-                <PopoverDescription>Whole calendar days, both included.</PopoverDescription>
-              </PopoverHeader>
-              <form
-                className="flex flex-col gap-5"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  if (!valid) return
-                  setSearchParams({ range: "custom", from, to })
-                  setOpen(false)
-                }}
-              >
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="flex flex-col gap-2">
-                    <Label htmlFor="range-from">From</Label>
-                    <Input
-                      id="range-from"
-                      type="date"
-                      value={from}
-                      max={to}
-                      onChange={(event) => setFrom(event.target.value)}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <Label htmlFor="range-to">To</Label>
-                    <Input
-                      id="range-to"
-                      type="date"
-                      value={to}
-                      min={from}
-                      max={today}
-                      onChange={(event) => setTo(event.target.value)}
-                    />
-                  </div>
-                </div>
-                <div className="flex justify-end gap-2">
-                  <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>
-                    Cancel
-                  </Button>
-                  <Button type="submit" size="sm" disabled={!valid}>
-                    Apply
-                  </Button>
-                </div>
-              </form>
-            </PopoverContent>
-          </Popover>
-        ) : (
-          <ToggleGroupItem key={key} value={key} className="px-3">
-            {rangeLabels[key]}
-          </ToggleGroupItem>
-        ),
-      )}
-    </ToggleGroup>
   )
 }
 
@@ -498,40 +328,6 @@ function KpiRow(props: { answer: UsageAnswer<UsageSummary>; range: UsageRange })
 
 // ------------------------------------------------------------ shared pieces
 
-/** A breakdown row's equivalent cost: "Unpriced", or the cost with a mark when partly unpriced. */
-function CostCell(props: { row: BreakdownRow }) {
-  if (props.row.costUsd === null) {
-    return (
-      <Tip label="No known list price, so these tokens are left out of the equivalent cost.">
-        <span
-          className="cursor-help text-muted-foreground underline decoration-dotted underline-offset-4"
-          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus says why
-          tabIndex={0}
-        >
-          Unpriced
-        </span>
-      </Tip>
-    )
-  }
-  return (
-    <span>
-      {usd(props.row.costUsd)}
-      {props.row.partlyUnpriced && (
-        <Tip label="Some of these tokens are from an unpriced model, left out of the equivalent cost.">
-          <span
-            className="ml-0.5 cursor-help text-warning"
-            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus says why
-            tabIndex={0}
-            aria-label="partly unpriced"
-          >
-            *
-          </span>
-        </Tip>
-      )}
-    </span>
-  )
-}
-
 /** An account's status as a small square: green serving, amber cooling, red signed out, hollow off. */
 const statusDot: Readonly<Record<AccountStatus | "removed", string>> = {
   active: "bg-success",
@@ -634,12 +430,6 @@ const bucketWords = (ms: number) =>
       : ms > 3_600_000
         ? `${ms / 3_600_000} hours`
         : `${ms / 60_000} minutes`
-
-/** A numeric column's cells: right-aligned, figures that line up. */
-const NUM = "text-right tabular-nums"
-/** Roomy rows, the outer cells flush with the card's edges. */
-const CELL = "h-12 px-3 first:pl-0 last:pr-0"
-const HEAD = "h-10 px-3 font-mono text-xs font-normal text-muted-foreground first:pl-0 last:pr-0"
 
 // ---------------------------------------------------------------- the grid
 
@@ -764,34 +554,6 @@ function TrendChart(props: { series: UsageSeries }) {
         <StackedColumns series={props.series} height={height} label="Token trend by model" />
       </div>
     </div>
-  )
-}
-
-/** Pressed buttons that pick one of `options`, each a value and its label. */
-function Seg<A extends string>(props: {
-  label: string
-  options: ReadonlyArray<readonly [A, string]>
-  value: A
-  onChange: (value: A) => void
-}) {
-  return (
-    <ToggleGroup
-      aria-label={props.label}
-      variant="outline"
-      size="sm"
-      spacing={0}
-      value={[props.value]}
-      onValueChange={(next) => {
-        const picked = props.options.find(([value]) => next.includes(value))
-        if (picked !== undefined) props.onChange(picked[0])
-      }}
-    >
-      {props.options.map(([value, text]) => (
-        <ToggleGroupItem key={value} value={value} className="px-3">
-          {text}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
   )
 }
 
@@ -938,380 +700,17 @@ function LimitRow(props: {
   )
 }
 
-// ------------------------------------------------------------ the breakdowns
-
-/** What a breakdown measures its rows in. */
-type Measure = "tokens" | "cost"
-
-const MEASURES: ReadonlyArray<readonly [Measure, string]> = [
-  ["tokens", "Tokens"],
-  ["cost", "Cost"],
-]
-
-const measureWords: Readonly<Record<Measure, string>> = {
-  tokens: "tokens",
-  cost: "equivalent cost",
-}
-
-const measureText: Readonly<Record<Measure, (n: number) => string>> = {
-  tokens: compact,
-  cost: usd,
-}
-
-/** A breakdown row measured one way: its value (null when unpriced) and share of the whole. */
-interface Measured {
-  readonly row: BreakdownRow
-  readonly value: number | null
-  readonly share: number | null
-}
-
-/** `rows` by `measure`, largest first; rows with no price last, in cost. */
-const measureRows = (rows: ReadonlyArray<BreakdownRow>, measure: Measure) => {
-  const valueOf = (row: BreakdownRow) => (measure === "tokens" ? row.totalTokens : row.costUsd)
-  const total = rows.reduce((sum, row) => sum + (valueOf(row) ?? 0), 0)
-  return rows
-    .map((row): Measured => {
-      const value = valueOf(row)
-      return { row, value, share: value === null || total === 0 ? null : value / total }
-    })
-    .toSorted((a, b) => (b.value ?? -1) - (a.value ?? -1))
-}
-
-/** The donut's slices: at most six, any past the fifth folded into one grey Other. */
-const MAX_SLICES = 6
-const OTHER_SLICE = "other"
-
-const slicesOf = (
-  measured: ReadonlyArray<Measured>,
-  label: (row: BreakdownRow) => string,
-  color: (row: BreakdownRow) => string,
-): { slices: ReadonlyArray<Slice>; folded: ReadonlyArray<Measured> } => {
-  const shown = measured.filter((item) => (item.value ?? 0) > 0)
-  const kept = shown.length > MAX_SLICES ? shown.slice(0, MAX_SLICES - 1) : shown
-  const folded = shown.slice(kept.length)
-  const slices = kept.map((item): Slice => ({
-    key: item.row.key,
-    label: label(item.row),
-    value: item.value ?? 0,
-    share: item.share ?? 0,
-    color: color(item.row),
-  }))
-  if (folded.length > 0) {
-    slices.push({
-      key: OTHER_SLICE,
-      label: `Other (${folded.length})`,
-      value: folded.reduce((sum, item) => sum + (item.value ?? 0), 0),
-      share: folded.reduce((sum, item) => sum + (item.share ?? 0), 0),
-      color: seriesColor(OTHER),
-    })
-  }
-  return { slices, folded }
-}
-
-/** How a breakdown names, colours and opens its rows. */
-interface BreakdownKind {
-  readonly id: string
-  readonly title: string
-  /** The table's first column. */
-  readonly noun: string
-  readonly label: (row: BreakdownRow) => string
-  readonly color: (row: BreakdownRow) => string
-  readonly renderName: (row: BreakdownRow) => ReactNode
-  /** The props of a row that stands for `row`: an account's opens its sheet. */
-  readonly rowProps?: (row: BreakdownRow) => React.HTMLAttributes<HTMLElement> & {
-    "data-account-row"?: string
-    "data-state"?: string | undefined
-  }
-  /** Adds a Requests column. */
-  readonly requests?: boolean
-}
-
 /**
- * A breakdown card: the range's usage split by account or by model, measured
- * in tokens or equivalent cost, as a donut beside its legend or as a table.
+ * Each account's colour slot, given out from the oldest account on, so an
+ * account keeps its colour whatever its rank, priority or pool order, and
+ * through removals unless the one removed had pushed it along.
  */
-function BreakdownCard(props: {
-  kind: BreakdownKind
-  answer: UsageAnswer<{ readonly rows: ReadonlyArray<BreakdownRow> }>
-  range: UsageRange
-}) {
-  const { kind } = props
-  const [measure, setMeasure] = useState<Measure>("tokens")
-  const [asTable, setAsTable] = useState(false)
-  const rows = props.answer.data?.rows
-  // Kept while the rows and measure hold, so the donut is not redrawn mid-sweep.
-  const measured = useMemo(
-    () => (rows === undefined ? undefined : measureRows(rows, measure)),
-    [rows, measure],
+const accountSlots = (accounts: ReadonlyArray<Account>): ReadonlyMap<string, number> =>
+  colorSlots(
+    accounts
+      .toSorted((a, b) => a.addedAt.localeCompare(b.addedAt) || a.id.localeCompare(b.id))
+      .map((account) => account.id),
   )
-  return (
-    <DashCard
-      id={kind.id}
-      title={kind.title}
-      sub={`Share of ${measureWords[measure]}, ${rangeWords(props.range)}`}
-      action={
-        <div className="flex flex-wrap gap-2 sm:justify-end">
-          <Seg
-            label={`Measure ${kind.title.toLowerCase()} in`}
-            options={MEASURES}
-            value={measure}
-            onChange={setMeasure}
-          />
-          <Seg
-            label={`Show ${kind.title.toLowerCase()} as`}
-            options={[
-              ["chart", "Chart"],
-              ["table", "Table"],
-            ]}
-            value={asTable ? "table" : "chart"}
-            onChange={(shown) => setAsTable(shown === "table")}
-          />
-        </div>
-      }
-    >
-      {measured === undefined ? (
-        <Pending error={props.answer.error} short />
-      ) : measured.length === 0 ? (
-        <Empty>No requests in {rangeWords(props.range)}.</Empty>
-      ) : asTable ? (
-        <BreakdownTable kind={kind} measured={measured} measure={measure} />
-      ) : (
-        <BreakdownChart kind={kind} measured={measured} measure={measure} range={props.range} />
-      )}
-    </DashCard>
-  )
-}
-
-/** The donut, the total in its hole, beside a legend with each slice's value and share. */
-function BreakdownChart(props: {
-  kind: BreakdownKind
-  measured: ReadonlyArray<Measured>
-  measure: Measure
-  range: UsageRange
-}) {
-  const { kind, measure } = props
-  const [active, setActive] = useState<string | undefined>()
-  const { slices, folded } = useMemo(
-    () => slicesOf(props.measured, kind.label, kind.color),
-    [props.measured, kind],
-  )
-  // In cost, what the donut leaves out: rows with no price at all, and rows
-  // whose cost leaves out an unpriced model's tokens.
-  const leftOut = (rows: ReadonlyArray<Measured>) =>
-    rows.map((item) => kind.label(item.row)).join(", ")
-  const unpriced = props.measured.filter((item) => item.value === null)
-  const partly = props.measured.filter((item) => item.value !== null && item.row.partlyUnpriced)
-  const note = [
-    unpriced.length > 0 ? `Left out, with no known list price: ${leftOut(unpriced)}.` : "",
-    partly.length > 0 ? `Partly left out: ${leftOut(partly)}.` : "",
-  ]
-    .filter((sentence) => sentence !== "")
-    .join(" ")
-  if (slices.length === 0) {
-    return <Empty>No priced usage in {rangeWords(props.range)}.</Empty>
-  }
-  const text = measureText[measure]
-  const hovered = slices.find((slice) => slice.key === active)
-  const total = slices.reduce((sum, slice) => sum + slice.value, 0)
-  const byKey = new Map(props.measured.map((item) => [item.row.key, item.row] as const))
-  return (
-    // The donut sits beside its legend when the card has room, above it when not.
-    <div className="@container flex flex-1 flex-col justify-center">
-      <div className="flex flex-col items-center gap-6 @min-[30rem]:flex-row">
-        <Donut
-          slices={slices}
-          size={192}
-          label={`${kind.title} by ${measureWords[measure]}`}
-          active={active}
-          onActive={setActive}
-        >
-          {hovered === undefined ? (
-            <>
-              <b className="text-xl font-semibold tabular-nums">{text(total)}</b>
-              <span className="text-xs text-muted-foreground">{measureWords[measure]}</span>
-            </>
-          ) : (
-            <>
-              <b className="text-xl font-semibold tabular-nums">{pct(hovered.share)}</b>
-              <span className="max-w-full truncate text-xs">{hovered.label}</span>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {text(hovered.value)}
-              </span>
-            </>
-          )}
-        </Donut>
-        <div className="flex w-full min-w-0 flex-1 flex-col gap-3">
-          <ul
-            className="flex flex-col"
-            aria-label={`${kind.title} by ${measureWords[measure]}`}
-            onPointerLeave={() => setActive(undefined)}
-          >
-            {slices.map((slice) => {
-              const row = byKey.get(slice.key)
-              return (
-                <li
-                  key={slice.key}
-                  {...(row === undefined ? {} : kind.rowProps?.(row))}
-                  className={cn(
-                    "flex h-10 items-center gap-3 border-b border-border/60 text-sm transition-opacity last:border-0",
-                    row !== undefined && kind.rowProps !== undefined && "cursor-pointer",
-                    active !== undefined && active !== slice.key && "opacity-45",
-                  )}
-                  title={
-                    row === undefined
-                      ? folded.map((item) => kind.label(item.row)).join(", ")
-                      : undefined
-                  }
-                  onPointerEnter={() => setActive(slice.key)}
-                >
-                  <i
-                    className="size-2.5 shrink-0 rounded-[2px]"
-                    style={{ background: slice.color }}
-                    aria-hidden="true"
-                  />
-                  <span className="flex min-w-0 flex-1">
-                    {row === undefined ? slice.label : kind.renderName(row)}
-                  </span>
-                  <span className="tabular-nums">
-                    {measure === "cost" && row !== undefined ? (
-                      <CostCell row={row} />
-                    ) : (
-                      text(slice.value)
-                    )}
-                  </span>
-                  <span className="w-12 text-right font-mono text-xs text-muted-foreground">
-                    {pct(slice.share, 0)}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
-          {measure === "cost" && note !== "" && (
-            <p className="text-xs text-muted-foreground">{note}</p>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/** Every row of a breakdown, largest first by the card's measure. */
-function BreakdownTable(props: {
-  kind: BreakdownKind
-  measured: ReadonlyArray<Measured>
-  measure: Measure
-}) {
-  const { kind, measure } = props
-  // Requests only where the card has room for a fifth column.
-  const REQUESTS = "hidden @min-[32rem]:table-cell"
-  return (
-    <div className="@container">
-      <Table aria-labelledby={kind.id}>
-        <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead scope="col" className={HEAD}>
-              {kind.noun}
-            </TableHead>
-            {kind.requests === true && (
-              <TableHead scope="col" className={cn(HEAD, NUM, REQUESTS)}>
-                Requests
-              </TableHead>
-            )}
-            <TableHead
-              scope="col"
-              className={cn(HEAD, NUM, measure === "tokens" && "text-foreground")}
-            >
-              Tokens
-            </TableHead>
-            <TableHead
-              scope="col"
-              className={cn(HEAD, NUM, measure === "cost" && "text-foreground")}
-            >
-              Equivalent cost
-            </TableHead>
-            <TableHead scope="col" className={cn(HEAD, NUM)}>
-              Share
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {props.measured.map(({ row, share }) => {
-            const own = kind.rowProps?.(row)
-            return (
-              <TableRow
-                key={row.key}
-                {...own}
-                className={cn(own?.onClick !== undefined && "cursor-pointer")}
-              >
-                <TableHead scope="row" className={cn(CELL, "max-w-56")}>
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <i
-                      className="size-2.5 shrink-0 rounded-[2px]"
-                      style={{ background: kind.color(row) }}
-                      aria-hidden="true"
-                    />
-                    {kind.renderName(row)}
-                  </span>
-                </TableHead>
-                {kind.requests === true && (
-                  <TableCell className={cn(CELL, NUM, REQUESTS)}>
-                    {count(row.requests.total)}
-                  </TableCell>
-                )}
-                <TableCell className={cn(CELL, NUM)}>{compact(row.totalTokens)}</TableCell>
-                <TableCell className={cn(CELL, NUM)}>
-                  <CostCell row={row} />
-                </TableCell>
-                <TableCell className={cn(CELL, NUM, "text-muted-foreground")}>
-                  {share === null ? "—" : pct(share)}
-                </TableCell>
-              </TableRow>
-            )
-          })}
-        </TableBody>
-      </Table>
-    </div>
-  )
-}
-
-const MODELS: BreakdownKind = {
-  id: "dash-models",
-  title: "Models",
-  noun: "Model",
-  label: (row) => row.key,
-  color: (row) => seriesColor(row.key),
-  renderName: (row) => <span className="truncate">{row.key}</span>,
-}
-
-function ModelsCard(props: {
-  answer: UsageAnswer<{ readonly rows: ReadonlyArray<BreakdownRow> }>
-  range: UsageRange
-}) {
-  return <BreakdownCard kind={MODELS} answer={props.answer} range={props.range} />
-}
-
-/**
- * Each account's colour slot: the one its id hashes to, or the next free one
- * when an account added before it holds that. An account keeps its colour
- * whatever its rank, priority or pool order, and through removals unless the
- * one removed had pushed it along.
- */
-const accountSlots = (accounts: ReadonlyArray<Account>): ReadonlyMap<string, number> => {
-  const slots = new Map<string, number>()
-  const taken = new Set<number>()
-  const byAge = accounts.toSorted(
-    (a, b) => a.addedAt.localeCompare(b.addedAt) || a.id.localeCompare(b.id),
-  )
-  for (const account of byAge) {
-    let slot = hashOf(account.id) % SLOT_COUNT
-    for (let tries = 1; taken.has(slot) && tries < SLOT_COUNT; tries++) {
-      slot = (slot + 1) % SLOT_COUNT
-    }
-    taken.add(slot)
-    slots.set(account.id, slot)
-  }
-  return slots
-}
 
 function AccountsCard(props: {
   answer: UsageAnswer<{ readonly rows: ReadonlyArray<BreakdownRow> }>

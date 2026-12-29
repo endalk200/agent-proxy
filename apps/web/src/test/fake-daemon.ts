@@ -131,6 +131,17 @@ export interface FakeUsageRow {
   readonly client: ClientName
   readonly status: UsageStatus
   readonly tokens: TokenCounts
+  /** Its session's project, by id; none when it is not known. */
+  readonly project?: string
+  readonly effort?: string
+  readonly agent?: "main" | "subagent"
+}
+
+/** One skill load, and its session's project. */
+export interface FakeSkillLoad {
+  readonly at: number
+  readonly skill: string
+  readonly project?: string
 }
 
 /** A successful Claude request now with no tokens; `overrides` sets what a test cares about. */
@@ -244,6 +255,9 @@ export interface FakeDaemon {
   readonly endLogin: (status: "failed" | "expired" | "cancelled", error?: string) => void
   /** Every request recorded, in any order; setting it streams nothing. */
   usage: Array<FakeUsageRow>
+  /** The skill loads it counted, oldest first, and since when. */
+  skillLoads: Array<FakeSkillLoad>
+  skillsCountedSince: number
   /** Accounts removed whose names the daemon remembers; removing an account adds it. */
   formerAccounts: Array<FormerAccount>
   /** List prices by model id; a model left out is unpriced. */
@@ -518,6 +532,8 @@ export const fakeDaemon = (
       remove(id)
     },
     usage: [],
+    skillLoads: [],
+    skillsCountedSince: 0,
     formerAccounts: [],
     prices: {},
     limits: [],
@@ -887,11 +903,13 @@ export const fakeDaemon = (
     const range = resolveRange(url.searchParams, daemon.usage)
     if (range === undefined) return json({ error: "Bad range." }, 400)
     const accountId = url.searchParams.get("account")
+    const project = url.searchParams.get("project")
+    const asked = (row: { readonly at: number; readonly project?: string }) =>
+      row.at >= range.from &&
+      row.at < range.to &&
+      (project === null || (row.project ?? "unknown") === project)
     const rows = daemon.usage.filter(
-      (row) =>
-        row.at >= range.from &&
-        row.at < range.to &&
-        (accountId === null || row.accountId === accountId),
+      (row) => asked(row) && (accountId === null || row.accountId === accountId),
     )
     const bucketOf = (at: number) => range.starts.findLastIndex((start) => start <= at)
     switch (url.pathname) {
@@ -965,10 +983,11 @@ export const fakeDaemon = (
       }
       case "/api/usage/breakdown": {
         const by = url.searchParams.get("by")
-        if (by !== "model" && by !== "account") return json({ error: "Bad by." }, 400)
+        const keyOf = keysBy[by ?? ""]
+        if (keyOf === undefined) return json({ error: "Bad by." }, 400)
         const groups = new Map<string, Array<FakeUsageRow>>()
         for (const row of rows) {
-          const key = by === "model" ? row.model : row.accountId
+          const key = keyOf(row) ?? "unknown"
           groups.set(key, [...(groups.get(key) ?? []), row])
         }
         const all = totalOf(sumOf(rows, daemon.prices).tokens)
@@ -987,7 +1006,12 @@ export const fakeDaemon = (
             costUsd: priced.length === 0 ? null : sum.costUsd,
             partlyUnpriced: priced.length > 0 && unpriced.length > 0,
             share: all === 0 ? 0 : totalTokens / all,
-            account: by === "account" ? accountOf(key) : undefined,
+            account: by === "account" ? accountOf(key) : null,
+            project: by === "project" && key !== "unknown" ? { name: key.split("/").at(-1) } : null,
+            effort:
+              by === "effort" && key !== "unknown"
+                ? { provider: group[0]?.provider, effort: group[0]?.effort }
+                : null,
           }
         })
         return json({
@@ -995,6 +1019,20 @@ export const fakeDaemon = (
           to: range.to,
           by,
           rows: out.toSorted((a, b) => b.totalTokens - a.totalTokens),
+        })
+      }
+      case "/api/usage/skills": {
+        const loads = new Map<string, number>()
+        const counted = daemon.skillLoads.filter(asked)
+        for (const { skill } of counted) loads.set(skill, (loads.get(skill) ?? 0) + 1)
+        return json({
+          from: range.from,
+          to: range.to,
+          countedSince: daemon.skillsCountedSince,
+          total: counted.length,
+          rows: [...loads]
+            .map(([skill, n]) => ({ skill, loads: n }))
+            .toSorted((a, b) => b.loads - a.loads || a.skill.localeCompare(b.skill)),
         })
       }
       default:
@@ -1070,6 +1108,15 @@ const bucketsBetween = (first: number, end: number, bucketMs: number): Resolved 
   const starts: Array<number> = []
   for (let t = first; t < end; t = bucketMs >= DAY ? addDays(t, 1) : t + bucketMs) starts.push(t)
   return { from: first, to: end, bucketMs, starts }
+}
+
+/** What a breakdown groups requests by; none when a request does not say. */
+const keysBy: Readonly<Record<string, (row: FakeUsageRow) => string | undefined>> = {
+  model: (row) => row.model,
+  account: (row) => row.accountId,
+  project: (row) => row.project,
+  effort: (row) => (row.effort === undefined ? undefined : `${row.provider}:${row.effort}`),
+  agent: (row) => row.agent,
 }
 
 /** The range a usage call asks for, resolved as the daemon does: whole buckets ending with the current one. */
