@@ -91,7 +91,7 @@ One conversation in a client, identified by the client itself, and the unit that
 _Avoid_: Thread, conversation, chat
 
 **Project**:
-The git repository a session started in, its worktrees and subfolders included; outside git, the folder itself. A session belongs to one project throughout, wherever it works later.
+The git repository a session started in, its worktrees and subfolders included; outside git, the folder itself, with T3 Code's scratch threads counting together as one. A session belongs to one project throughout, wherever it works later.
 _Avoid_: Workspace, repo, directory
 
 **Effort**:

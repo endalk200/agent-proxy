@@ -55,7 +55,7 @@ import { DashCard, Empty, Pending } from "./DashCard.tsx"
 import { ago, bucketText, compact, count, pct, usd } from "./format.ts"
 import { LimitCell, type WindowColumn, windowColumns, visibleLimits } from "./limits.tsx"
 import { accountsOf, statusLabels } from "./model.ts"
-import { RangePicker, rangeWords, useRange } from "./range.tsx"
+import { noneIn, RangePicker, rangeWords, useRange } from "./range.tsx"
 import { pageLink, setSearchParams, useSearchParam } from "./route.ts"
 import { ProviderMark, Tip } from "./ui.tsx"
 import { rangeKey, type UsageAnswer, useUsage, useUsageQuery } from "./usage.tsx"
@@ -529,9 +529,7 @@ function TrendCard(props: {
       {series === undefined ? (
         <Pending error={props.answer.error} />
       ) : series.keys.length === 0 ? (
-        <Empty tall>
-          {metric === "cost" ? "No priced usage" : "No tokens"} in {rangeWords(props.range)}.
-        </Empty>
+        <Empty tall>{noneIn(metric === "cost" ? "priced usage" : "tokens", props.range)}</Empty>
       ) : (
         <>
           <Legend keys={series.keys} others={folded?.others ?? []} label="Models" />

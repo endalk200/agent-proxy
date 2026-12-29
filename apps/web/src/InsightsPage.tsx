@@ -33,7 +33,7 @@ import {
 import { DashCard, Empty, Pending } from "./DashCard.tsx"
 import { count, dayText } from "./format.ts"
 import { providerNames } from "./model.ts"
-import { RangePicker, rangeWords, useRange } from "./range.tsx"
+import { noneIn, RangePicker, rangeWords, useRange } from "./range.tsx"
 import { setSearchParams, useSearchParam } from "./route.ts"
 import { ProviderMark, Tip } from "./ui.tsx"
 import { rangeKey, type UsageAnswer, useUsage, useUsageQuery } from "./usage.tsx"
@@ -124,8 +124,8 @@ function Cards(props: { range: UsageRange }) {
           </Button>
         </p>
       )}
-      <ProjectsCard answer={projects} range={range} chosen={project} labels={labels} />
       <div className="grid gap-x-12 gap-y-6 xl:grid-cols-2">
+        <ProjectsCard answer={projects} range={range} chosen={project} labels={labels} />
         {project !== undefined && <ProjectModels range={range} project={project} within={within} />}
         <BreakdownCard kind={EFFORTS} answer={efforts} range={range} within={within} />
         <BreakdownCard kind={AGENTS} answer={agents} range={range} within={within} />
@@ -133,8 +133,8 @@ function Cards(props: { range: UsageRange }) {
           answer={skills}
           range={range}
           within={within}
-          // Three cards leave the last a row of its own; a project's models make them four.
-          className={project === undefined ? "xl:col-span-2" : undefined}
+          // A chosen project's models make five cards, which leave the last a row of its own.
+          className={project === undefined ? undefined : "xl:col-span-2"}
         />
       </div>
     </div>
@@ -251,7 +251,7 @@ function ProjectsCard(props: {
       }),
     }
   }, [chosen, labels])
-  return <BreakdownCard kind={kind} answer={props.answer} range={props.range} tableFirst />
+  return <BreakdownCard kind={kind} answer={props.answer} range={props.range} />
 }
 
 // ------------------------------------------------------- effort and agents
@@ -322,7 +322,7 @@ const AGENTS: BreakdownKind = {
 // ------------------------------------------------------------------ skills
 
 /** How many skills show before the rest are asked for. */
-const TOP_SKILLS = 10
+const TOP_SKILLS = 6
 
 function SkillsCard(props: {
   answer: UsageAnswer<SkillLoads>
@@ -348,7 +348,7 @@ function SkillsCard(props: {
       ) : (
         <>
           {shown.length === 0 ? (
-            <Empty>No skill loads in {words.join(", ")}.</Empty>
+            <Empty>{noneIn("skill loads", props.range, props.within)}</Empty>
           ) : (
             <Table aria-labelledby="insights-skills">
               <TableHeader>

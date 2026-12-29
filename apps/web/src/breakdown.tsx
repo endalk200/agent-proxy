@@ -15,7 +15,7 @@ import { Donut, hashOf, OTHER, seriesColor, SLOT_COUNT, type Slice } from "./cha
 import type { BreakdownRow, UsageRange } from "./daemon-api.ts"
 import { DashCard, Empty, Pending } from "./DashCard.tsx"
 import { compact, count, pct, usd } from "./format.ts"
-import { rangeWords } from "./range.tsx"
+import { noneIn, rangeWords } from "./range.tsx"
 import { Tip } from "./ui.tsx"
 import type { UsageAnswer } from "./usage.tsx"
 
@@ -198,12 +198,10 @@ export function BreakdownCard(props: {
   range: UsageRange
   /** What the usage is narrowed to, after the range: "in agent-proxy". */
   within?: string | undefined
-  /** Shows the table first. */
-  tableFirst?: boolean
 }) {
   const { kind } = props
   const [measure, setMeasure] = useState<Measure>("tokens")
-  const [asTable, setAsTable] = useState(props.tableFirst === true)
+  const [asTable, setAsTable] = useState(false)
   const words = [rangeWords(props.range), props.within].filter((part) => part !== undefined)
   const rows = props.answer.data?.rows
   // Kept while the rows and measure hold, so the donut is not redrawn mid-sweep.
@@ -239,7 +237,7 @@ export function BreakdownCard(props: {
       {measured === undefined ? (
         <Pending error={props.answer.error} short />
       ) : measured.length === 0 ? (
-        <Empty>No requests in {words.join(", ")}.</Empty>
+        <Empty>{noneIn("requests", props.range, props.within)}</Empty>
       ) : asTable ? (
         <BreakdownTable kind={kind} measured={measured} measure={measure} />
       ) : (
@@ -272,7 +270,7 @@ function BreakdownChart(props: {
     .filter((sentence) => sentence !== "")
     .join(" ")
   if (slices.length === 0) {
-    return <Empty>No priced usage in {rangeWords(props.range)}.</Empty>
+    return <Empty>{noneIn("priced usage", props.range)}</Empty>
   }
   const text = measureText[measure]
   const hovered = slices.find((slice) => slice.key === active)
@@ -319,6 +317,7 @@ function BreakdownChart(props: {
                   className={cn(
                     "flex h-10 items-center gap-3 border-b border-border/60 text-sm transition-opacity last:border-0",
                     row !== undefined && kind.rowProps !== undefined && "cursor-pointer",
+                    "data-[state=selected]:bg-muted",
                     active !== undefined && active !== slice.key && "opacity-45",
                   )}
                   title={

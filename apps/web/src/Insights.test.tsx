@@ -76,12 +76,17 @@ const card = (name: string) => screen.findByRole("region", { name })
 /** What card `name` says now: it shows before its answer comes, so poll it. */
 const cardText = async (name: string) => (await card(name)).textContent
 const table = async (name: string) => within(await card(name)).findByRole("table")
+/** The Projects card as a table, which it does not open as. */
+const projectsTable = async () => {
+  fireEvent.click(within(await card("Projects")).getByRole("button", { name: "Table" }))
+  return table("Projects")
+}
 const legend = async (title: string) =>
   within(await within(await card(title)).findByRole("list", { name: `${title} by tokens` }))
     .getAllByRole("listitem")
     .map(textOf)
 const chooseProject = async (name: string) =>
-  fireEvent.click(within(await table("Projects")).getByRole("button", { name }))
+  fireEvent.click(await within(await card("Projects")).findByRole("button", { name }))
 
 describe("Insights", () => {
   it("sits beside the Dashboard, sharing its range", async () => {
@@ -96,13 +101,37 @@ describe("Insights", () => {
     expect(within(nav).getByRole("link", { name: "Insights" }).getAttribute("aria-current")).toBe(
       "page",
     )
-    await table("Projects")
+    await legend("Projects")
     expect(daemon.usageCalls).toContain("breakdown?range=30d&tz=Asia%2FTokyo&by=project")
+  })
+
+  it("opens on a chart of the largest projects, the rest folded into Other and Unknown last", async () => {
+    const daemon = oneAccount()
+    daemon.usage = [
+      ...Array.from({ length: 8 }, (_, i) =>
+        usageRow({
+          at: NOW - HOUR,
+          project: `github.com/o/p${i}`,
+          tokens: { output: 80 - i * 10 },
+        }),
+      ),
+      usageRow({ at: NOW - HOUR, tokens: { output: 40 } }),
+    ]
+    show(daemon)
+    expect(await legend("Projects")).toEqual([
+      "p0 80 20%",
+      "p1 70 18%",
+      "p2 60 15%",
+      "p3 50 13%",
+      "Other (4) 100 25%",
+      "Unknown 40 10%",
+    ])
+    expect(tableOf(await projectsTable())).toHaveLength(9)
   })
 
   it("shows usage by project, the most first and Unknown last", async () => {
     show(withUsage())
-    expect(tableOf(await table("Projects"))).toEqual([
+    expect(tableOf(await projectsTable())).toEqual([
       {
         Project: "agent-proxy",
         Requests: "2",
@@ -129,9 +158,8 @@ describe("Insights", () => {
 
   it("gives a project's whole identity on focus", async () => {
     show(withUsage())
-    within(await table("Projects"))
-      .getByRole("button", { name: "site" })
-      .focus()
+    const site = await within(await card("Projects")).findByRole("button", { name: "site" })
+    site.focus()
     expect(await screen.findByText(SITE)).toBeDefined()
   })
 
@@ -143,7 +171,7 @@ describe("Insights", () => {
       usageRow({ at: NOW - HOUR, project: "/work/notes", tokens: { output: 1 } }),
     ]
     show(daemon)
-    expect(tableOf(await table("Projects")).map((row) => row["Project"])).toEqual([
+    expect(tableOf(await projectsTable()).map((row) => row["Project"])).toEqual([
       "one/site",
       "two/site",
       "notes",
@@ -189,8 +217,8 @@ describe("Insights", () => {
     expect(textOf(await card("Effort"))).toContain("the last 7 days, in agent-proxy")
 
     // Every project stays listed, to move straight to another.
-    const projects = await table("Projects")
-    expect(tableOf(projects)).toHaveLength(3)
+    expect(await legend("Projects")).toHaveLength(3)
+    const projects = await card("Projects")
     const pressed = (name: string) =>
       within(projects).getByRole("button", { name }).getAttribute("aria-pressed")
     expect(pressed("agent-proxy")).toBe("true")
@@ -248,15 +276,22 @@ describe("Insights", () => {
     await waitFor(async () => expect(await legend("Effort")).toEqual(["Unknown 5,000 100%"]))
   })
 
-  it("shows the ten most loaded skills, and the rest when asked", async () => {
+  it("shows the six most loaded skills, and the rest when asked", async () => {
     const daemon = oneAccount()
     daemon.skillLoads = Array.from({ length: 12 }, (_, i) =>
       Array.from({ length: 12 - i }, () => ({ at: NOW - HOUR, skill: `skill-${i}` })),
     ).flat()
     show(daemon)
-    expect(tableOf(await table("Skill loads"))).toHaveLength(10)
-    fireEvent.click(screen.getByRole("button", { name: "Show 2 more" }))
+    expect(tableOf(await table("Skill loads"))).toHaveLength(6)
+    fireEvent.click(screen.getByRole("button", { name: "Show 6 more" }))
     expect(tableOf(await table("Skill loads")).at(-1)).toEqual({ Skill: "skill-11", Loads: "1" })
+  })
+
+  it("says there is nothing yet when all time holds nothing", async () => {
+    window.history.replaceState(null, "", "/insights?range=lifetime")
+    show(oneAccount())
+    await expect.poll(() => cardText("Projects")).toContain("No requests yet.")
+    await expect.poll(() => cardText("Skill loads")).toContain("No skill loads yet.")
   })
 
   it("says when there is nothing yet, and why when usage is not recorded", async () => {
@@ -284,7 +319,7 @@ describe("Insights", () => {
   it("follows requests as they finish", async () => {
     const daemon = withUsage()
     show(daemon, { charts: 50 })
-    await table("Projects")
+    await projectsTable()
     daemon.record(usageRow({ at: NOW, project: SITE, tokens: { output: 9000 } }))
     await waitFor(async () =>
       expect(tableOf(await table("Projects"))[0]).toMatchObject({ Project: "site", Tokens: "10K" }),
