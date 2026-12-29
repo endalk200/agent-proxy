@@ -90,6 +90,22 @@ _Avoid_: Consumer, app, tool
 One conversation in a client, identified by the client itself, and the unit that stays on one account, except for a model that account cannot serve.
 _Avoid_: Thread, conversation, chat
 
+**Project**:
+The git repository a session started in, its worktrees and subfolders included; outside git, the folder itself. A session belongs to one project throughout, wherever it works later.
+_Avoid_: Workspace, repo, directory
+
+**Effort**:
+How hard a client asked the model to think on a request, in the provider's own words, such as `high`.
+_Avoid_: Thinking level, reasoning level
+
+**Subagent**:
+An agent that a session's main agent started to do part of its work. Its requests belong to the same session.
+_Avoid_: Child, sidechain, worker
+
+**Skill load**:
+One time a skill's instructions entered a session, whether the owner typed its name or the agent chose it.
+_Avoid_: Skill use, invocation, skill cost
+
 **Proxy key**:
 The secret a client presents to the proxy to be served. It is not any provider's credential.
 _Avoid_: API key, token, client key
