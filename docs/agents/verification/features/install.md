@@ -6,7 +6,7 @@
 
 - `install-build` builds the web client and the binary, and installs `~/.local/bin/agent-proxy` (mode 0755), printing `install-local: installed <path>: agent-proxy v<version> (<commit>)`.
 - `install-path` warns `… is not on your PATH; add it to run \`agent-proxy\` by name.`when`~/.local/bin`is not on`PATH`.
-- `install-restart` restarts a running daemon with the new binary: `agent-proxy daemon restarted (pid <new pid>) at <address>`.
+- `install-restart` restarts a running daemon with the new binary: `agent-proxy daemon restarted (pid <new pid>) at <address>`. With the launch agent installed, the new daemon serves within about a second of the old one stopping, also when the agent was loaded at login.
 - `install-no-restart` with `--no-restart`, a running daemon keeps its pid: `install-local: --no-restart: a running daemon keeps running the old build.`
 - `install-idle` with no daemon running: `install-local: no daemon is running, so none was started.`
 - `install-standalone` the installed binary serves the dashboard at `/` with nothing beside it.
@@ -43,6 +43,7 @@ The sandbox's `HOME` stands in for the owner's, so `install-local` installs into
 ### By hand, on the owner's Mac
 
 - **Real install.** `bun run install-local` in the owner's shell installs `~/.local/bin/agent-proxy`; with the launch agent installed ([Daemon](./daemon.md)), an update prints `agent-proxy daemon restarted by its launch agent …`.
+- **Update after a login.** Only an agent loaded at login is pinned to its binary, so log out and in first: `launchctl print gui/$(id -u)/dev.endalk200.agent-proxy | grep properties` shows `managed LWCR | has LWCR`. Commit or edit something, so the build differs, and run `bun run install-local`. It exits `0` with `agent-proxy daemon restarted by its launch agent …`; in `daemon.log`, `daemon started` follows `daemon stopped` within about a second; `launchctl print` shows no `OS_REASON_CODESIGNING`, and `~/Library/Logs/DiagnosticReports` has no new `agent-proxy-*.ips`.
 - **A GUI client finds the key.** After `agent-proxy connect claude-code` from the installed binary, quit Claude Code and start it from the Dock or Spotlight (not a terminal): its first request reaches the proxy, since `apiKeyHelper` names the binary's absolute path.
 - **Uninstall.** `agent-proxy uninstall` removes the launch agent too (`launchctl print gui/$(id -u)/dev.endalk200.agent-proxy` reports `Could not find service`).
 

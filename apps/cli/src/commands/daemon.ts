@@ -298,6 +298,10 @@ export const stopRunningDaemon = Effect.gen(function* () {
  * Starts the daemon, through launchd when the launch agent is installed, and
  * waits until it is ready. `kill` stops a supervised daemon that runs but no
  * longer answers. `previous` is the daemon this one replaces.
+ *
+ * launchd starts it by loading the agent afresh, never by `kickstart`: an
+ * agent loaded at login is pinned to the binary it had then, and macOS kills
+ * the first start of any other, such as the one an update installs (ADR-0008).
  */
 const launch = (options: { readonly kill: boolean; readonly previous: Option.Option<number> }) =>
   Effect.gen(function* () {
@@ -307,10 +311,21 @@ const launch = (options: { readonly kill: boolean; readonly previous: Option.Opt
     const logOffset = yield* logSize(files.log)
     if ((yield* agentState).installed) {
       const launchd = yield* Launchd
-      const loaded = Option.isSome(yield* launchd.job.pipe(Effect.mapError(asUserError)))
-      yield* (loaded ? launchd.kickstart({ kill: options.kill }) : launchd.bootstrap).pipe(
-        Effect.mapError(asUserError),
-      )
+      const job = yield* launchd.job.pipe(Effect.mapError(asUserError))
+      const starting = Option.isSome(Option.flatMap(job, (loaded) => loaded.pid))
+      if (options.kill || !starting) {
+        yield* launchd.bootout.pipe(Effect.mapError(asUserError))
+        yield* launchd.bootstrap.pipe(
+          // Another command, such as a second update, may have loaded it since:
+          // then the daemon to wait for is the one launchd started for that.
+          Effect.catchTag("LaunchdError", (error) =>
+            Effect.flatMap(launchd.job, (loaded) =>
+              Option.isSome(loaded) ? Effect.void : Effect.fail(error),
+            ),
+          ),
+          Effect.mapError(asUserError),
+        )
+      }
       const ready = yield* awaitReady({
         launched: Option.none(),
         previous: options.previous,

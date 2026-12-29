@@ -13,6 +13,7 @@ On macOS, `agent-proxy daemon install` writes and loads a launch agent (`dev.end
 ## Consequences
 
 - `daemon install` refuses unless it runs as the compiled binary and `HOME` is the account's real home directory, taken from the OS user record. `launchctl` acts on the user's real launchd whatever `HOME` says, so a verify sandbox (ADR-0001) must never reach it. The launchd integration is checked by hand, not by e2e tests.
+- `start` and `restart` load the launch agent afresh (`launchctl bootout`, then `bootstrap`) and never `kickstart` it. macOS pins an agent it loads at login to the code hash of the binary installed then, because an ad-hoc signature names nothing steadier, so every build differs. After an update, `kickstart` would have macOS kill the new binary's first start (`Launch Constraint Violation`) and leave the proxy down until launchd's retry 10 seconds later. An agent loaded with `bootstrap` is not pinned. The CLI stops the daemon with SIGTERM before the reload, so the requests in flight finish first.
 - Under launchd, a daemon refused by the single-instance lock (ADR-0002) exits 0, so launchd does not retry it every few seconds.
 - `connect` writes the installed binary's absolute path into client configs, since a client's PATH may not include `~/.local/bin`.
 - macOS only. Linux (`systemd --user`) and a download channel (Releases) are expected later, for running the daemon on a remote box (see `docs/vision.md`). Revisit this record then.
