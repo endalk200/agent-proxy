@@ -114,8 +114,8 @@ test("keeps the art's hub clear of the page title on a tablet, and the page as w
 }) => {
   await seedThree()
   await page.setViewportSize({ width: 768, height: 1024 })
-  for (const path of ["/", "/accounts"]) {
-    // oxlint-disable-next-line no-await-in-loop -- one page, opened twice
+  for (const path of ["/", "/insights", "/accounts"]) {
+    // oxlint-disable-next-line no-await-in-loop -- one page, opened at each path
     await open(page, path)
     // oxlint-disable-next-line no-await-in-loop -- as above
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible()

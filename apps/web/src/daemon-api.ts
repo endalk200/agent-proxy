@@ -193,6 +193,8 @@ export interface UsageQuery {
   readonly tz: string
   /** Narrows every number to one account. */
   readonly accountId?: string
+  /** Narrows every number to one project, by its id, or to the usage of an unknown one. */
+  readonly projectId?: string | undefined
 }
 
 /** One point of the KPI sparklines: a whole number of chart buckets. */
@@ -237,7 +239,10 @@ export interface UsageSeries {
   }>
 }
 
-export type BreakdownBy = "model" | "account"
+export type BreakdownBy = "model" | "account" | "project" | "effort" | "agent"
+
+/** The key of a breakdown's row for what was not recorded, by project, effort or agent. */
+export const UNKNOWN = "unknown"
 
 /** A breakdown row's account, as the daemon last knew it. */
 export interface BreakdownAccount {
@@ -250,7 +255,10 @@ export interface BreakdownAccount {
 }
 
 export interface BreakdownRow {
-  /** A model id, or an account id, possibly a removed account's. */
+  /**
+   * A model id; an account id, possibly a removed account's; a project's id;
+   * an effort with its provider; `main` or `subagent`; or `UNKNOWN`.
+   */
   readonly key: string
   readonly requests: RequestCounts
   readonly tokens: TokenCounts
@@ -262,6 +270,21 @@ export interface BreakdownRow {
   readonly share: number
   /** A `by=account` row's account; null when the daemon never knew its name, and for a `by=model` row. */
   readonly account: BreakdownAccount | null
+  /** A `by=project` row's project, by name; null for `UNKNOWN`. */
+  readonly project: { readonly name: string } | null
+  /** A `by=effort` row's effort, in its provider's own words; null for `UNKNOWN`. */
+  readonly effort: { readonly provider: Provider; readonly effort: string } | null
+}
+
+/** `GET /api/usage/skills`. */
+export interface SkillLoads {
+  readonly from: number
+  readonly to: number
+  /** When the daemon began counting, epoch milliseconds. */
+  readonly countedSince: number
+  readonly total: number
+  /** The most loaded first. */
+  readonly rows: ReadonlyArray<{ readonly skill: string; readonly loads: number }>
 }
 
 /** `GET /api/usage/breakdown`. */
@@ -432,6 +455,8 @@ export interface DaemonClient {
   readonly usageSeries: (query: UsageQuery, metric?: SeriesMetric) => Promise<UsageSeries>
   /** `GET /api/usage/breakdown?by=…`. */
   readonly usageBreakdown: (query: UsageQuery, by: BreakdownBy) => Promise<UsageBreakdown>
+  /** `GET /api/usage/skills`. */
+  readonly skillLoads: (query: Omit<UsageQuery, "accountId">) => Promise<SkillLoads>
   /** `GET /api/limits`. */
   readonly limits: () => Promise<ReadonlyArray<AccountLimits>>
   /** `GET /api/limits/history`. */
@@ -619,12 +644,40 @@ const decodeBreakdownAccount = (value: unknown): BreakdownAccount => {
   }
 }
 
+const decodeProject = (value: unknown) => ({ name: string(object(value)["name"]) })
+
+const decodeEffort = (value: unknown) => {
+  const json = object(value)
+  return {
+    provider: oneOf(["claude", "codex"] as const, json["provider"]),
+    effort: string(json["effort"]),
+  }
+}
+
+const decodeSkillLoads = (value: unknown): SkillLoads => {
+  const json = object(value)
+  return {
+    from: number(json["from"]),
+    to: number(json["to"]),
+    countedSince: number(json["countedSince"]),
+    total: number(json["total"]),
+    rows: array(json["rows"]).map((row) => {
+      const fields = object(row)
+      return { skill: string(fields["skill"]), loads: number(fields["loads"]) }
+    }),
+  }
+}
+
+/** `value` decoded, or null when it is null or missing. */
+const nullable = <A>(value: unknown, decode: (value: unknown) => A): A | null =>
+  value === undefined || value === null ? null : decode(value)
+
 const decodeBreakdown = (value: unknown): UsageBreakdown => {
   const json = object(value)
   return {
     from: number(json["from"]),
     to: number(json["to"]),
-    by: oneOf(["model", "account"] as const, json["by"]),
+    by: oneOf(["model", "account", "project", "effort", "agent"] as const, json["by"]),
     rows: array(json["rows"]).map((row) => {
       const fields = object(row)
       return {
@@ -635,10 +688,9 @@ const decodeBreakdown = (value: unknown): UsageBreakdown => {
         costUsd: nullableNumber(fields["costUsd"]),
         partlyUnpriced: boolean(fields["partlyUnpriced"]),
         share: number(fields["share"]),
-        account:
-          fields["account"] === undefined || fields["account"] === null
-            ? null
-            : decodeBreakdownAccount(fields["account"]),
+        account: nullable(fields["account"], decodeBreakdownAccount),
+        project: nullable(fields["project"], decodeProject),
+        effort: nullable(fields["effort"], decodeEffort),
       }
     }),
   }
@@ -841,6 +893,7 @@ const usageParams = (query: UsageQuery, extra: Readonly<Record<string, string>> 
   }
   params.set("tz", query.tz)
   if (query.accountId !== undefined) params.set("account", query.accountId)
+  if (query.projectId !== undefined) params.set("project", query.projectId)
   for (const [key, value] of Object.entries(extra)) params.set(key, value)
   return params.toString()
 }
@@ -960,6 +1013,7 @@ export const createDaemonClient = (
       call(`/api/usage/series?${usageParams(query, { by: "model", metric })}`, decodeSeries),
     usageBreakdown: (query, by) =>
       call(`/api/usage/breakdown?${usageParams(query, { by })}`, decodeBreakdown),
+    skillLoads: (query) => call(`/api/usage/skills?${usageParams(query)}`, decodeSkillLoads),
     limits: () => call("/api/limits", decodeLimits),
     limitHistory: () => call("/api/limits/history", decodeLimitHistory),
     refreshLimits: (accountId, deferred) =>
